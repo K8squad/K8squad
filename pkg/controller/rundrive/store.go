@@ -908,7 +908,11 @@ func (r *ProdRunner) Effects(ctx context.Context, run *api.Run) (machineEffects,
 	if r.upwardResolver != nil {
 		// WS-B (ISI-7956): resolve the manager for THIS run's work item
 		// controller-side (the WS-A reports-to edge) and opt the effects in.
-		e.WithUpwardManager(r.upwardResolver(ctx, run.Spec.WorkItemRef, string(run.UID)))
+		wsManager := r.upwardResolver(ctx, run.Spec.WorkItemRef, string(run.UID))
+		e.WithUpwardManager(wsManager)
+		// WS-E (ISI-7958): no resolvable manager — the team root (CEO), or a
+		// fail-closed resolution gap — terminates the chain at the HUMAN.
+		e.WithHumanTermination(wsManager == "")
 	}
 	if r.processResolver != nil {
 		// WS-C (ISI-7957): resolve the settling manager's Process for THIS
