@@ -50,9 +50,10 @@ const terminalSet = `('succeeded','failed','cancelled')`
 
 // ProdClaims implements Claims over the production coord schema.
 type ProdClaims struct {
-	upwardResolver UpwardManagerResolver // WS-B (ISI-7956): manager resolution for a terminal re-entry push; nil = spine off
-	db             *sql.DB
-	principal      string
+	upwardResolver  UpwardManagerResolver // WS-B (ISI-7956): manager resolution for a terminal re-entry push; nil = spine off
+	processResolver ProcessPlanResolver   // WS-C (ISI-7957): process-plan resolution for the terminal engine; nil = engine off
+	db              *sql.DB
+	principal       string
 	// claimer is the §6.2 production claim writer (prodclaim.go) the M1.3
 	// drive loop acquires through (ISI-4183): the guarded in-place checkout
 	// rewrite + todo → in_progress lane advance + claim_acquired audit +
@@ -289,9 +290,25 @@ func (c *ProdClaims) enter(ctx context.Context, workItemID, runID, event string,
 	// the push is a silent no-op — the seam stays wired so a future
 	// succeeded-capable re-entry cannot bypass the spine.
 	if c.upwardResolver != nil && toState == "succeeded" {
-		if err := coord.PushUpwardHandoff(ctx, tx, workItemID, runID, c.principal, toState,
-			c.upwardResolver(ctx, workItemID, runID)); err != nil {
-			return 0, false, fmt.Errorf("rundrive.ProdClaims.%s: upward handoff: %w", event, err)
+		// WS-C (ISI-7957): the process engine rides the same settle — when
+		// the settling run is a manager settling a WS-B hand-off wake, the
+		// engine advances the manager's Process and the upward push is
+		// suppressed (the chain continues DOWN; on the last stage the push
+		// re-enters the spine one level higher with the whole-process
+		// result).
+		plan := (*coord.ProcessPlan)(nil)
+		if c.processResolver != nil {
+			plan = c.processResolver(ctx, workItemID, runID)
+		}
+		advanced, err := coord.AdvanceManagerProcess(ctx, tx, workItemID, runID, c.principal, toState, plan)
+		if err != nil {
+			return 0, false, fmt.Errorf("rundrive.ProdClaims.%s: process advance: %w", event, err)
+		}
+		if !advanced {
+			if err := coord.PushUpwardHandoff(ctx, tx, workItemID, runID, c.principal, toState,
+				c.upwardResolver(ctx, workItemID, runID)); err != nil {
+				return 0, false, fmt.Errorf("rundrive.ProdClaims.%s: upward handoff: %w", event, err)
+			}
 		}
 	}
 
@@ -823,14 +840,15 @@ func (p *ProdPauses) Record(ctx context.Context, workItemID, runID string, retry
 // (workItemRef + uid), with the optional physical SandboxBinder /
 // TaskDispatcher ports (nil = ledger-only, the honest pre-shim mode).
 type ProdRunner struct {
-	upwardResolver UpwardManagerResolver // WS-B (ISI-7956): manager resolution for the terminal push; nil = spine off
-	db             *sql.DB
-	principal      string
-	initiatedBy    string
-	binder         coord.SandboxBinder
-	dispatcher     coord.TaskDispatcher
-	credWriter     coord.RunCredentialWriter
-	refObserver    coord.SandboxRefObserver
+	upwardResolver  UpwardManagerResolver // WS-B (ISI-7956): manager resolution for the terminal push; nil = spine off
+	processResolver ProcessPlanResolver   // WS-C (ISI-7957): process-plan resolution for the terminal engine; nil = engine off
+	db              *sql.DB
+	principal       string
+	initiatedBy     string
+	binder          coord.SandboxBinder
+	dispatcher      coord.TaskDispatcher
+	credWriter      coord.RunCredentialWriter
+	refObserver     coord.SandboxRefObserver
 }
 
 // NewProdRunner binds the Runner seam. binder/dispatcher may be nil.
@@ -891,6 +909,12 @@ func (r *ProdRunner) Effects(ctx context.Context, run *api.Run) (machineEffects,
 		// WS-B (ISI-7956): resolve the manager for THIS run's work item
 		// controller-side (the WS-A reports-to edge) and opt the effects in.
 		e.WithUpwardManager(r.upwardResolver(ctx, run.Spec.WorkItemRef, string(run.UID)))
+	}
+	if r.processResolver != nil {
+		// WS-C (ISI-7957): resolve the settling manager's Process for THIS
+		// run's work item controller-side (the WS-A Role.Spec.Process) and
+		// opt the effects into the process engine.
+		e.WithProcessPlan(r.processResolver(ctx, run.Spec.WorkItemRef, string(run.UID)))
 	}
 	return e.WithRunCredentialWriter(r.credWriter).WithSandboxRefObserver(r.refObserver), nil
 }
