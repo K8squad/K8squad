@@ -50,6 +50,28 @@ note() { echo "::notice::$*" >&2; }
 group() { echo "::group::$*"; }
 endgroup() { echo "::endgroup::"; }
 
+# dump_cp_diag — print the control-plane install state before failing. The
+# install can only wedge in a few ways (pre-install ksquad-migrate hook pod
+# un-pullable / un-schedulable / crashing, or a Deployment never Ready), and
+# helm surfaces only "job ksquad-migrate failed: DeadlineExceeded" with no pod
+# detail. Without this a maintainer sees a 300s deadline and no cause — every
+# failed run forced a manual kubectl dig. Emits job/pod describe, logs, and
+# namespace events so the actual reason (ImagePullBackOff, Pending, exit code)
+# is in the CI log itself. Best-effort: never let a diag command abort the run.
+dump_cp_diag() {
+  echo "::group::DIAG — control-plane install state ($CP_NS)"
+  kubectl get pods -n "$CP_NS" -o wide 2>&1 || true
+  echo "--- job/ksquad-migrate ---"
+  kubectl describe job/ksquad-migrate -n "$CP_NS" 2>&1 || true
+  echo "--- migrate pod(s) describe ---"
+  kubectl describe pods -n "$CP_NS" -l ksquad.io/component=migrate 2>&1 || true
+  echo "--- migrate pod(s) logs ---"
+  kubectl logs -n "$CP_NS" -l ksquad.io/component=migrate --all-containers --tail=200 2>&1 || true
+  echo "--- events ($CP_NS, most recent last) ---"
+  kubectl get events -n "$CP_NS" --sort-by=.lastTimestamp 2>&1 | tail -40 || true
+  echo "::endgroup::"
+}
+
 # ------------------------------------------------------------------ preflight
 command -v kubectl >/dev/null || fail "kubectl not on PATH"
 command -v helm    >/dev/null || fail "helm not on PATH"
@@ -103,7 +125,7 @@ helm upgrade --install "$RELEASE" "$CHART_REPO_NAME/k8squad" \
   --set "controlPlane.nats.persistence.storageClassName=$STORAGE_CLASS" \
   --set "modelConfig.default.model=$DEFAULT_MODEL" \
   --wait --timeout "$INSTALL_TIMEOUT" \
-  || fail "control-plane install failed with PUBLIC default images (chart=$CP_CHART_VERSION appVersion=$CP_APPVERSION) — this is the ISI-7277 class of failure: the published chart must install on public defaults"
+  || { dump_cp_diag; fail "control-plane install failed with PUBLIC default images (chart=$CP_CHART_VERSION appVersion=$CP_APPVERSION) — this is the ISI-7277 class of failure: the published chart must install on public defaults"; }
 note "install completed with public default images (incl. ksquad-migrate hook Job)"
 endgroup
 
