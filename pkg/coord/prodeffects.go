@@ -138,7 +138,8 @@ type SandboxRefObserver interface {
 // sticky error — a fresh ProdEffects reconstructs nothing, so it is safe to discard
 // and rebuild on every reconcile pass (the durable markers carry the idempotency).
 type ProdEffects struct {
-	upwardManager string // WS-B (ISI-7956): manager agent for the terminal upward hand-off; "" = spine off
+	upwardManager string       // WS-B (ISI-7956): manager agent for the terminal upward hand-off; "" = spine off
+	processPlan   *ProcessPlan // WS-C (ISI-7957): the settling manager's process plan; nil = engine off
 	db            *sql.DB
 	ctx           context.Context
 	workItemID    string // uuid — the item every effect row belongs to
@@ -595,13 +596,30 @@ func (e *ProdEffects) Terminal(s reconcile.Step) {
 		return
 	}
 
+	// WS-C (ISI-7957): the manager's process engine rides the SAME terminal
+	// transaction, ahead of the upward push: when the settling run is a
+	// manager settling a WS-B hand-off wake, the engine advances the
+	// manager's Process — the at-most-once stage marker and the
+	// push-addressed next-stage work item — and the generic upward push
+	// below is suppressed: the chain continues DOWN. On the last stage (the
+	// whole-process result re-enters WS-B one level higher), a decision
+	// hand-off, or any unarmed/ambiguous case the engine returns false and
+	// the push stands.
+	advanced, err := AdvanceManagerProcess(e.ctx, tx, e.workItemID, e.runID, e.principal, string(s), e.processPlan)
+	if err != nil {
+		e.fail(fmt.Errorf("coord.ProdEffects.Terminal: process advance: %w", err))
+		return
+	}
+
 	// WS-B (ISI-7956): the upward hand-off spine rides the SAME terminal
 	// transaction — marker + audit + manager wake item settle atomically with
 	// the board facts. An empty manager (root/unresolved) and a non-succeeded
 	// terminal are silent no-ops inside the push.
-	if err := PushUpwardHandoff(e.ctx, tx, e.workItemID, e.runID, e.principal, string(s), e.upwardManager); err != nil {
-		e.fail(fmt.Errorf("coord.ProdEffects.Terminal: upward handoff: %w", err))
-		return
+	if !advanced {
+		if err := PushUpwardHandoff(e.ctx, tx, e.workItemID, e.runID, e.principal, string(s), e.upwardManager); err != nil {
+			e.fail(fmt.Errorf("coord.ProdEffects.Terminal: upward handoff: %w", err))
+			return
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
