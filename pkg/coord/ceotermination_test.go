@@ -19,8 +19,8 @@ package coord_test
 // ceotermination_test.go — the WS-E human-in-the-loop termination tests
 // (ISI-7958, ISI-7946 plan rev 3). sqlmock discipline of the WS-B/WS-C
 // companions: every expectation IS the contract — the reads, the
-// at-most-once marker, the advisory lock, the digest/decision card writes
-// and the §6.5 audit, all inside the caller's settle transaction.
+// at-most-once marker, the advisory lock, the digest card writes and the
+// §6.5 audit, all inside the caller's settle transaction.
 //
 // The 'decision' card branch is reserved until the decision emitter lands
 // on the WS-B spine (the 0047 'decision' kind); these tests pin the live
@@ -206,13 +206,15 @@ func TestTerminateAtHuman_DuplicateWakeIsSilentNoOp(t *testing.T) {
 }
 
 // The gates: a failed terminal never reaches the human surface, and a
-// runless settle has nothing to key the marker on.
+// checkout with no assignee has nothing to hand off FROM.
 func TestTerminateAtHuman_GatesAreFreeNoOps(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
+
+	// A failed terminal: no queries at all — the gates run before any read.
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(context.Background(), nil)
 	if err != nil {
@@ -221,10 +223,10 @@ func TestTerminateAtHuman_GatesAreFreeNoOps(t *testing.T) {
 	if err := coord.TerminateAtHuman(context.Background(), tx, ctItem, ctRun, ctPrincipal, "failed"); err != nil {
 		t.Fatalf("failed terminal must be a silent no-op, got %v", err)
 	}
+	mock.ExpectRollback()
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	mock.ExpectRollback()
 
 	// No assignee on the checkout: nothing to hand off FROM.
 	mock.ExpectBegin()
@@ -238,10 +240,10 @@ func TestTerminateAtHuman_GatesAreFreeNoOps(t *testing.T) {
 	if err := coord.TerminateAtHuman(context.Background(), tx2, ctItem, ctRun, ctPrincipal, "succeeded"); err != nil {
 		t.Fatalf("no assignee must be a silent no-op, got %v", err)
 	}
+	mock.ExpectRollback()
 	if err := tx2.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	mock.ExpectRollback()
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
