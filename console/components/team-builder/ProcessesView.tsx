@@ -185,7 +185,7 @@ export function ProcessesView({ roles, onSetProcess }: ProcessesViewProps) {
   const [dropTarget, setDropTarget] = useState<number | null>(null);
 
   const selected = managers.find((m) => m.id === selectedId) ?? managers[0];
-  const steps: TeamProcessStep[] = selected?.process ?? [];
+  const steps = useMemo<TeamProcessStep[]>(() => selected?.process ?? [], [selected]);
 
   const validationCounts = useMemo(() => {
     let invalid = 0;
