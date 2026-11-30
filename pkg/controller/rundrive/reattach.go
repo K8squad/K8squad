@@ -89,6 +89,19 @@ type lapSettler interface {
 	Settle(ctx context.Context, a2aTaskID, runID, outcome, reason string) error
 }
 
+// finalMessageRecoverer is the ISI-8036 crash-recovery collection/replay seam:
+// it best-effort collects the agent's OWN final message for a dispatch lap and
+// replays it onto the ticket, so a lap the crash->follow_error path is about to
+// terminally settle (dead sandbox, ISI-7543; TTL corpse, ISI-7540) no longer
+// silently drops a message the agent already produced. Read-only on the run —
+// it never Submits and never re-acquires dispatch gates.
+type finalMessageRecoverer interface {
+	// Recover runs one bounded attempt for the lap; true when the agent's own
+	// final message is durable on the thread (already landed or just
+	// replayed), false when nothing was recoverable.
+	Recover(ctx context.Context, a2aTaskID, runID string) bool
+}
+
 // ReattachFollows is the ADR-0020 §5(a) leader-elect one-shot that closes the
 // residual restart-during-work leak (ISI-4348-S4). On the elected leader it
 // lists every unsettled, non-terminal dispatch lap and re-opens its follow, so
@@ -128,6 +141,16 @@ type ReattachFollows struct {
 	// slot after an operator restart. Nil keeps the pre-ISI-7543 behavior
 	// (Submit unconditionally; the TTL backstop owns the corpses).
 	Liveness lapLiveness
+	// FinalMessage, when set, recovers/replays the agent's own final message
+	// before a terminal follow_error settle (ISI-8036 — the ADR-0020 gap
+	// surfaced by ISI-8024): an operator restart kills the follow goroutine
+	// and with it the ProgressMirror leg that writes the run's ONE
+	// kind='summary' comment from the deliverable message; the follow_error
+	// settle then posts nothing by design, so a message the agent already
+	// produced is lost. The seam is read-only (no Submit, no gate
+	// re-acquisition) and bounded; nil keeps the silent-settle behavior (the
+	// settle's own surfaces carry the failure story).
+	FinalMessage finalMessageRecoverer
 }
 
 // Start runs the one re-attach pass and returns. It is best-effort: a lap whose
@@ -138,8 +161,11 @@ type ReattachFollows struct {
 // so it is never re-Submitted on later elects — the reaper owns it from there.
 // With Liveness wired (ISI-7543), a provably dead sandbox never even reaches
 // Submit: the lap is settled (follow_error) before it can re-acquire the BYO
-// endpoint slot. A reader error aborts the pass but never the operator (returns
-// nil): the next elected leader re-runs it.
+// endpoint slot. Both terminal follow_error settles (dead sandbox and TTL
+// corpse) first give the ISI-8036 final-message recovery seam its bounded,
+// read-only shot, so an already-produced agent final message is replayed onto
+// the ticket instead of silently dropped. A reader error aborts the pass but
+// never the operator (returns nil): the next elected leader re-runs it.
 func (r *ReattachFollows) Start(ctx context.Context) error {
 	if r.Dispatcher == nil || r.Reader == nil {
 		r.logf("a2a follow re-attach skipped: dispatcher or reader unset (ledger-only operator)")
@@ -178,6 +204,13 @@ func (r *ReattachFollows) Start(ctx context.Context) error {
 				// Provably dead sandbox: do NOT Submit — Submit would rebuild
 				// the task and re-acquire the BYO EndpointGate slot for a
 				// corpse (ISI-7538/ISI-7543). Terminalize instead.
+				// ISI-8036: one bounded, read-only final-message recovery shot
+				// before the terminal settle — a "gone" verdict (terminating
+				// pods count as gone) can still leave a briefly-serving
+				// supervisor holding the finished task, and the fetch costs
+				// nothing when the pod is truly dead (it fails fast and the
+				// settle proceeds unchanged).
+				r.recoverFinalMessage(ctx, t)
 				if r.Settler != nil {
 					if serr := r.Settler.Settle(ctx, t.A2ATaskID, t.RunID, coord.SettleOutcomeFollowError, "re-attach liveness guard: sandbox pod gone (ISI-7543)"); serr != nil {
 						failed++
@@ -210,6 +243,11 @@ func (r *ReattachFollows) Start(ctx context.Context) error {
 			// first failure; such a lap keeps the legacy log-only behaviour and
 			// ages out of Window instead.
 			if ttl := r.failTTL(); r.Settler != nil && !t.DispatchedAt.IsZero() && time.Since(t.DispatchedAt) > ttl {
+				// ISI-8036: same recovery shot before the corpse settle — a
+				// Submit failing for a non-network reason (builder/gate)
+				// leaves a live supervisor holding the finished task, and the
+				// read-only fetch reaches it where Submit would not.
+				r.recoverFinalMessage(ctx, t)
 				reason := fmt.Sprintf("re-attach Submit failing for >%s since dispatch (supervisor unreachable): %v", ttl, err)
 				if serr := r.Settler.Settle(ctx, t.A2ATaskID, t.RunID, coord.SettleOutcomeFollowError, reason); serr != nil {
 					// Settle is best-effort too: the next leader-elect retries it.
@@ -226,6 +264,26 @@ func (r *ReattachFollows) Start(ctx context.Context) error {
 	r.logf("a2a follow re-attach done: reattached=%d failed=%d settled=%d dead_settled=%d dead_skipped=%d candidates=%d window=%s failTTL=%s",
 		reattached, failed, settled, deadSettled, deadSkipped, len(targets), window, r.failTTL())
 	return nil
+}
+
+// finalMessageRecoverTimeout bounds one lap's whole final-message recovery
+// attempt: a hung fetch (a half-open connection to a dying pod) must never
+// stall the re-attach pass — the next leader-elect retries the lap anyway.
+const finalMessageRecoverTimeout = 10 * time.Second
+
+// recoverFinalMessage runs the ISI-8036 recovery leg for one about-to-settle
+// lap under its own deadline. Best-effort by construction: the seam swallows
+// its own failures, and an unrecoverable message leaves the thread exactly as
+// the pre-ISI-8036 settle would have.
+func (r *ReattachFollows) recoverFinalMessage(ctx context.Context, t coord.ReattachTarget) {
+	if r.FinalMessage == nil {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, finalMessageRecoverTimeout)
+	defer cancel()
+	if r.FinalMessage.Recover(cctx, t.A2ATaskID, t.RunID) {
+		r.logf("a2a follow re-attach: recovered the agent's final message for lap %s (run %s) before its follow_error settle (ISI-8036)", t.A2ATaskID, t.RunID)
+	}
 }
 
 // failTTL resolves the corpse-settle TTL (FailTTL <= 0 → DefaultReattachFailTTL).

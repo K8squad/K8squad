@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 
 	wire "github.com/K8squad/K8squad/pkg/a2a"
@@ -123,6 +124,87 @@ func (t *HTTPTransport) Submit(ctx context.Context, task wire.Task) (Session, er
 	}
 	go sess.pump(resp.Body)
 	return sess, nil
+}
+
+// TaskState is the read-only snapshot of a supervisor-retained task (ISI-8036):
+// its current status plus the ONE deliverable-tagged message the runtime
+// funneled (ISI-7098) — the agent's own final message. It exists for the
+// crash-recovery collection leg: when an operator restart kills the follow
+// goroutine before the deliverable event reaches the ProgressMirror, the
+// supervisor's retained journal is the only place the message still exists,
+// and this snapshot is how it leaves the pod without a Submit (which would
+// re-acquire dispatch gates, ISI-7543).
+type TaskState struct {
+	TaskID          string `json:"taskId"`
+	State           string `json:"state"`
+	Reason          string `json:"reason"`
+	DeliverableText string `json:"deliverableText"`
+	DeliverableSeq  uint64 `json:"deliverableSeq"`
+}
+
+// taskStateMaxBody bounds the state response read: the deliverable tier the
+// mirror caps at 8 KiB, so a MiB of headroom tolerates any supervisor-side
+// formatting slack while never streaming an unbounded body.
+const taskStateMaxBody = 1 << 20
+
+// FetchTaskState performs the read-only GET /task/state against the supervisor
+// serving the given TASK endpoint URL (the same endpoint Submit POSTs to; the
+// state surface is its /task/state sibling — see taskStateURL). It never
+// submits, never re-attaches a follow, never re-executes, and acquires no
+// dispatch gate: the collection leg is safe exactly where Submit is forbidden
+// (a dead-sandbox lap must not re-grant the BYO EndpointGate slot, ISI-7543).
+// A non-200 answer (unknown task, no task served, gone pod) is a loud error —
+// the caller treats collection as best-effort and settles as before.
+func (t *HTTPTransport) FetchTaskState(ctx context.Context, taskURL, taskID string) (TaskState, error) {
+	if taskID == "" {
+		return TaskState{}, fmt.Errorf("a2a: HTTPTransport.FetchTaskState requires a non-empty task id")
+	}
+	stateURL, err := taskStateURL(taskURL)
+	if err != nil {
+		return TaskState{}, err
+	}
+	req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, stateURL, nil)
+	if rerr != nil {
+		return TaskState{}, fmt.Errorf("a2a: build GET %s: %w", stateURL, rerr)
+	}
+	q := req.URL.Query()
+	q.Set("taskid", taskID)
+	req.URL.RawQuery = q.Encode()
+	if t.HeaderFunc != nil {
+		for k, v := range t.HeaderFunc(ctx) {
+			req.Header.Set(k, v)
+		}
+	}
+	hc := t.Client
+	if hc == nil {
+		hc = &http.Client{}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return TaskState{}, fmt.Errorf("a2a: GET %s: %w", stateURL, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, taskStateMaxBody))
+	if resp.StatusCode != http.StatusOK {
+		return TaskState{}, fmt.Errorf("a2a: GET %s: supervisor answered %s: %s", stateURL, resp.Status, string(body))
+	}
+	var st TaskState
+	if err := json.Unmarshal(body, &st); err != nil {
+		return TaskState{}, fmt.Errorf("a2a: GET %s: decode state: %w", stateURL, err)
+	}
+	return st, nil
+}
+
+// taskStateURL derives the read-only state endpoint from the supervisor task
+// endpoint URL (…/task → …/task/state). The derivation lives here so the
+// endpoint-name coupling to cmd/shim's `GET /task/state` registration has
+// exactly two owners: the mux and this function.
+func taskStateURL(taskURL string) (string, error) {
+	const taskPath = "/task"
+	if !strings.HasSuffix(taskURL, taskPath) {
+		return "", fmt.Errorf("a2a: task state URL requires a %q-suffixed task endpoint (got %q)", taskPath, taskURL)
+	}
+	return strings.TrimSuffix(taskURL, taskPath) + "/task/state", nil
 }
 
 // httpSession tails a supervisor task's NDJSON response stream.

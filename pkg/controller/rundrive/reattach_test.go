@@ -381,3 +381,134 @@ func TestReattachFollows_LivenessErrorDefersLap(t *testing.T) {
 		t.Fatalf("settles = %+v, want none on a maybe", settler.got)
 	}
 }
+
+// --- ISI-8036: final-message recovery before follow_error settles ---
+
+type fakeFinalMessage struct {
+	calls      []coord.ReattachTarget
+	returns    map[string]bool
+	blockOnCtx bool
+	onCall     func(a2aTaskID string)
+}
+
+func (f *fakeFinalMessage) Recover(ctx context.Context, a2aTaskID, runID string) bool {
+	f.calls = append(f.calls, coord.ReattachTarget{A2ATaskID: a2aTaskID, RunID: runID})
+	if f.onCall != nil {
+		f.onCall(a2aTaskID)
+	}
+	if f.blockOnCtx {
+		<-ctx.Done()
+		return false
+	}
+	return f.returns[a2aTaskID]
+}
+
+// ISI-8036: a dead-sandbox lap gets exactly one recovery attempt BEFORE its
+// follow_error settle (collect, then settle), and the settle itself is
+// unchanged.
+func TestReattachFollows_DeadSandboxRecoversFinalMessageBeforeSettle(t *testing.T) {
+	reader := &fakeReattachReader{targets: []coord.ReattachTarget{
+		{A2ATaskID: "dead#lap1", RunID: "run-dead"},
+	}}
+	settler := &fakeLapSettler{}
+	fm := &fakeFinalMessage{returns: map[string]bool{"dead#lap1": true}}
+	fm.onCall = func(string) {
+		if len(settler.got) != 0 {
+			t.Errorf("recovery must run BEFORE the settle, got %d settles already", len(settler.got))
+		}
+	}
+	r := &ReattachFollows{
+		Reader:       reader,
+		Dispatcher:   &fakeReattacher{},
+		Liveness:     &fakeLapLiveness{dead: map[string]bool{"run-dead": true}},
+		Settler:      settler,
+		FinalMessage: fm,
+	}
+	if err := r.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(fm.calls) != 1 || fm.calls[0].A2ATaskID != "dead#lap1" || fm.calls[0].RunID != "run-dead" {
+		t.Fatalf("recovery calls = %+v, want the dead lap once with its (task, run) ids", fm.calls)
+	}
+	if len(settler.got) != 1 || settler.got[0].outcome != coord.SettleOutcomeFollowError {
+		t.Fatalf("settles = %+v, want the dead lap still settled follow_error", settler.got)
+	}
+}
+
+// ISI-8036: a TTL-corpse lap (Submit failing past FailTTL) gets the same
+// recovery attempt before its settle; a young failing lap (transient blip) and
+// a re-attached lap get none — their follow is live or will be retried.
+func TestReattachFollows_TTLCorpseRecoversFinalMessage(t *testing.T) {
+	reader := &fakeReattachReader{targets: []coord.ReattachTarget{
+		{A2ATaskID: "corpse", RunID: "run-corpse", DispatchedAt: time.Now().Add(-3 * time.Hour)},
+		{A2ATaskID: "blip", RunID: "run-blip", DispatchedAt: time.Now().Add(-5 * time.Minute)},
+	}}
+	disp := &fakeReattacher{failOn: map[string]error{
+		"corpse": errors.New("submit: dial tcp: no route to host"),
+		"blip":   errors.New("submit: transient"),
+	}}
+	fm := &fakeFinalMessage{}
+	r := &ReattachFollows{
+		Reader:       reader,
+		Dispatcher:   disp,
+		Settler:      &fakeLapSettler{},
+		FinalMessage: fm,
+	}
+	if err := r.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(fm.calls) != 1 || fm.calls[0].A2ATaskID != "corpse" {
+		t.Fatalf("recovery calls = %+v, want only the TTL corpse", fm.calls)
+	}
+}
+
+// ISI-8036: a nil FinalMessage seam keeps the legacy silent settle.
+func TestReattachFollows_NilFinalMessageKeepsLegacy(t *testing.T) {
+	reader := &fakeReattachReader{targets: []coord.ReattachTarget{
+		{A2ATaskID: "dead", RunID: "run-dead"},
+	}}
+	settler := &fakeLapSettler{}
+	r := &ReattachFollows{
+		Reader:     reader,
+		Dispatcher: &fakeReattacher{},
+		Liveness:   &fakeLapLiveness{dead: map[string]bool{"run-dead": true}},
+		Settler:    settler,
+	}
+	if err := r.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(settler.got) != 1 || settler.got[0].outcome != coord.SettleOutcomeFollowError {
+		t.Fatalf("settles = %+v, want the legacy settle", settler.got)
+	}
+}
+
+// ISI-8036: a hung recovery attempt is bounded — the pass must finish (and
+// still settle the lap) even when the collector wedges until its deadline.
+func TestReattachFollows_HungRecoveryIsBounded(t *testing.T) {
+	reader := &fakeReattachReader{targets: []coord.ReattachTarget{
+		{A2ATaskID: "dead", RunID: "run-dead"},
+	}}
+	settler := &fakeLapSettler{}
+	fm := &fakeFinalMessage{blockOnCtx: true}
+	r := &ReattachFollows{
+		Reader:       reader,
+		Dispatcher:   &fakeReattacher{},
+		Liveness:     &fakeLapLiveness{dead: map[string]bool{"run-dead": true}},
+		Settler:      settler,
+		FinalMessage: fm,
+	}
+	// The parent deadline bounds the helper's own WithTimeout, so the fake's
+	// ctx.Done fires fast and the pass completes in bounded time.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := r.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("a hung collector must not stall the pass (took %s)", elapsed)
+	}
+	if len(settler.got) != 1 {
+		t.Fatalf("settles = %+v, want the settle to proceed after the bounded recovery", settler.got)
+	}
+}

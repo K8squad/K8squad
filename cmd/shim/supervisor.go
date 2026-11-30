@@ -162,6 +162,10 @@ func runSupervisor(args []string) error {
 	mux.HandleFunc("GET /ready", sup.handleReady)
 	mux.HandleFunc("GET /handshake", sup.handleHandshake)
 	mux.HandleFunc("POST /task", sup.handleTask)
+	// ISI-8036: the read-only crash-recovery state surface. Sibling of
+	// POST /task, never taking the busy lock and never re-executing — see
+	// handleTaskState.
+	mux.HandleFunc("GET /task/state", sup.handleTaskState)
 	// D2 pull surface: the in-pod tool-usage exposition. The mapper registers
 	// its ksquad_* set on sup.metricsReg the moment the first /task builds the
 	// engine; before that the endpoint serves an empty (but live) exposition.
@@ -646,6 +650,139 @@ func (s *supervisor) handleTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	streamSpan.SetStatus(codes.Ok, "")
+}
+
+// taskStateEngine is the read-only slice of the engine the state endpoint
+// needs — *shim.Engine satisfies it; tests fake it.
+type taskStateEngine interface {
+	GetStatus(ctx context.Context, taskID string) (a2a.Status, error)
+	StreamEvents(ctx context.Context, taskID string, fromSeq uint64) (<-chan a2a.Event, error)
+}
+
+// handleTaskState is the ISI-8036 read-only crash-recovery surface: a bounded
+// snapshot of the retained task's status and its ONE deliverable message, for
+// the operator-side final-message recovery leg (rundrive.FinalMessageRecoverer
+// over internal/a2a.HTTPTransport.FetchTaskState). It never takes the busy
+// lock, never submits, never re-executes — a pod whose operator crashed
+// mid-run can still answer this GET, so the agent's already-produced final
+// message is collectable after the follow goroutine that would have delivered
+// it died. 400 without a taskid; 404 when no task was ever served (the engine
+// was never built) or the id is unknown to the engine; 200 otherwise. The
+// deliverable scan runs ONLY on a terminal task — the journal replay is
+// finite there, and a live task is the Submit/re-attach path's business,
+// never this read's.
+func (s *supervisor) handleTaskState(w http.ResponseWriter, r *http.Request) {
+	taskID := r.URL.Query().Get("taskid")
+	if taskID == "" {
+		http.Error(w, "taskid query parameter required", http.StatusBadRequest)
+		return
+	}
+	engine, ok := s.builtEngine()
+	if !ok {
+		writeTaskState(w, http.StatusNotFound, taskStateResponse{TaskID: taskID, Error: "no task served by this supervisor"})
+		return
+	}
+	serveTaskState(w, r, engine)
+}
+
+// serveTaskState answers one GET /task/state against engine — split from the
+// handler so tests drive it with a fake engine.
+func serveTaskState(w http.ResponseWriter, r *http.Request, engine taskStateEngine) {
+	taskID := r.URL.Query().Get("taskid")
+	ctx := r.Context()
+	st, err := engine.GetStatus(ctx, taskID)
+	if err != nil {
+		writeTaskState(w, http.StatusNotFound, taskStateResponse{TaskID: taskID, Error: fmt.Sprintf("unknown task: %v", err)})
+		return
+	}
+	resp := taskStateResponse{TaskID: taskID, State: string(st.State), Reason: st.Reason}
+	if st.State.IsTerminal() {
+		resp.DeliverableText, resp.DeliverableSeq = drainTaskDeliverable(ctx, engine, taskID)
+	}
+	writeTaskState(w, http.StatusOK, resp)
+}
+
+// builtEngine snapshots the lazily-built runtime engine without ever
+// triggering a build: the state read must not pay (or fail on) a runtime
+// construction a crashed-pod GET never needed. engineOnce.Do with a no-op
+// waits out any in-flight construction so the subsequent field read is
+// synchronized with the write that construction performs.
+func (s *supervisor) builtEngine() (*shim.Engine, bool) {
+	s.engineOnce.Do(func() {})
+	return s.engine, s.engine != nil
+}
+
+// taskStateResponse is the GET /task/state wire shape. Deliverable fields are
+// zero when the task is not terminal, or finished without a deliverable (the
+// engine funnel guarantees exactly one, but a read must never assume).
+type taskStateResponse struct {
+	TaskID          string `json:"taskId"`
+	State           string `json:"state"`
+	Reason          string `json:"reason,omitempty"`
+	DeliverableText string `json:"deliverableText,omitempty"`
+	DeliverableSeq  uint64 `json:"deliverableSeq,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
+
+// writeTaskState emits one state response as JSON.
+func writeTaskState(w http.ResponseWriter, code int, resp taskStateResponse) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// taskStateDrainDeadline bounds the terminal-journal replay behind the
+// deliverable scan: a terminal journal is finite, but the read must never
+// wedge the handler on a pathological journal either.
+const taskStateDrainDeadline = 8 * time.Second
+
+// drainTaskDeliverable replays the terminal task's journal once and returns
+// its LAST deliverable-tagged message text and seq (""/0 when none). The
+// engine funnel (ISI-7098) allows exactly one deliverable per run; keeping the
+// last is belt-and-braces against a second tagged event.
+func drainTaskDeliverable(ctx context.Context, engine taskStateEngine, taskID string) (string, uint64) {
+	dctx, cancel := context.WithTimeout(ctx, taskStateDrainDeadline)
+	defer cancel()
+	events, err := engine.StreamEvents(dctx, taskID, 0)
+	if err != nil {
+		return "", 0
+	}
+	var text string
+	var seq uint64
+	for ev := range events {
+		if ev.Type != a2a.EventMessage {
+			continue
+		}
+		if p, ok := taskStateMessagePayload(ev.Payload); ok && p.Kind == a2a.MessageKindDeliverable && p.Text != "" {
+			text, seq = p.Text, ev.Seq
+		}
+	}
+	return text, seq
+}
+
+// taskStateMessagePayload normalizes an EventMessage payload into the typed
+// MessagePayload, tolerating both the concrete in-process value and the
+// JSON-decoded map form (the same discipline internal/a2a's client applies).
+func taskStateMessagePayload(payload any) (a2a.MessagePayload, bool) {
+	switch v := payload.(type) {
+	case a2a.MessagePayload:
+		return v, true
+	case *a2a.MessagePayload:
+		if v == nil {
+			return a2a.MessagePayload{}, false
+		}
+		return *v, true
+	default:
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return a2a.MessagePayload{}, false
+		}
+		var p a2a.MessagePayload
+		if err := json.Unmarshal(b, &p); err != nil || p.Text == "" {
+			return a2a.MessagePayload{}, false
+		}
+		return p, true
+	}
 }
 
 // defaultSupervisorStreamKeepalive is the silence interval after which the
