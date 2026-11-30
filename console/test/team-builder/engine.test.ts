@@ -81,7 +81,10 @@ describe("team-builder engine", () => {
   });
 
   it("flags a role whose manager ref does not resolve", () => {
-    const state = deriveTeamBuilderState([role("ceo"), role("orphan", "ghost")]);
+    const state = deriveTeamBuilderState([
+      role("ceo"),
+      role("orphan", "ghost"),
+    ]);
     const rule2 = state.invariants[1]!;
     expect(rule2.ok).toBe(false);
     expect(rule2.offenders).toEqual(["orphan"]);

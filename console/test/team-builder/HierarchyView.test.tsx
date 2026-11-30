@@ -21,9 +21,15 @@ describe("HierarchyView", () => {
 
   it("shows the three invariants and the valid pill for a valid team", () => {
     render(<HierarchyView roles={validTeam} />);
-    expect(screen.getByText("One CEO root: exactly one role has no manager.")).toBeDefined();
-    expect(screen.getByText("Every role resolves up to the CEO with no cycles.")).toBeDefined();
-    expect(screen.getByText("No process stages yet; none reference missing roles.")).toBeDefined();
+    expect(
+      screen.getByText("One CEO root: exactly one role has no manager."),
+    ).toBeDefined();
+    expect(
+      screen.getByText("Every role resolves up to the CEO with no cycles."),
+    ).toBeDefined();
+    expect(
+      screen.getByText("No process stages yet; none reference missing roles."),
+    ).toBeDefined();
     expect(screen.getByText("Team valid")).toBeDefined();
   });
 
@@ -37,7 +43,11 @@ describe("HierarchyView", () => {
         ]}
       />,
     );
-    expect(screen.getByText("2 role(s) cannot reach the CEO (cycle or missing manager).")).toBeDefined();
+    expect(
+      screen.getByText(
+        "2 role(s) cannot reach the CEO (cycle or missing manager).",
+      ),
+    ).toBeDefined();
     expect(screen.getByText("1 rule failing")).toBeDefined();
     expect(screen.getByText("a")).toBeDefined();
     expect(screen.getByText("b")).toBeDefined();
@@ -46,7 +56,9 @@ describe("HierarchyView", () => {
   it("reparents through the Change manager menu", () => {
     const onSetManager = vi.fn();
     render(<HierarchyView roles={validTeam} onSetManager={onSetManager} />);
-    fireEvent.click(screen.getByRole("button", { name: "Change manager for VP" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change manager for VP" }),
+    );
     fireEvent.click(screen.getByRole("menuitem", { name: "CEO" }));
     expect(onSetManager).toHaveBeenCalledWith("vp", "ceo");
   });
@@ -54,8 +66,12 @@ describe("HierarchyView", () => {
   it("offers removing the manager (CEO root) from the menu", () => {
     const onSetManager = vi.fn();
     render(<HierarchyView roles={validTeam} onSetManager={onSetManager} />);
-    fireEvent.click(screen.getByRole("button", { name: "Change manager for IC" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "No manager (CEO root)" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change manager for IC" }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "No manager (CEO root)" }),
+    );
     expect(onSetManager).toHaveBeenCalledWith("ic", null);
   });
 
@@ -80,6 +96,8 @@ describe("HierarchyView", () => {
     expect(screen.getByText("k8s")).toBeDefined();
     expect(screen.getByText("go")).toBeDefined();
     expect(screen.getByText("1 proc")).toBeDefined();
-    expect(screen.getByText("All 1 process stage(s) reference existing team roles.")).toBeDefined();
+    expect(
+      screen.getByText("All 1 process stage(s) reference existing team roles."),
+    ).toBeDefined();
   });
 });

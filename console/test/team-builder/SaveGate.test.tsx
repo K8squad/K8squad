@@ -31,19 +31,39 @@ const badProcess: TeamBuilderRole[] = [
 describe("SaveGate", () => {
   it("enables Save and fires onSave when every admission rule passes", () => {
     const onSave = vi.fn();
-    render(<SaveGate roles={validTeam} onClose={vi.fn()} onSave={onSave} onFix={vi.fn()} />);
-    const save = screen.getByRole("button", { name: "Save team" }) as HTMLButtonElement;
+    render(
+      <SaveGate
+        roles={validTeam}
+        onClose={vi.fn()}
+        onSave={onSave}
+        onFix={vi.fn()}
+      />,
+    );
+    const save = screen.getByRole("button", {
+      name: "Save team",
+    }) as HTMLButtonElement;
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
     expect(onSave).toHaveBeenCalledTimes(1);
   });
 
   it("disables Save on violations and lists offending role names", () => {
-    render(<SaveGate roles={twoRoots} onClose={vi.fn()} onSave={vi.fn()} onFix={vi.fn()} />);
-    const save = screen.getByRole("button", { name: "Save team" }) as HTMLButtonElement;
+    render(
+      <SaveGate
+        roles={twoRoots}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        onFix={vi.fn()}
+      />,
+    );
+    const save = screen.getByRole("button", {
+      name: "Save team",
+    }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     expect(
-      screen.getByText("2 roles have no manager; exactly one CEO root is allowed."),
+      screen.getByText(
+        "2 roles have no manager; exactly one CEO root is allowed.",
+      ),
     ).toBeDefined();
     expect(screen.getByText("sam")).toBeDefined();
     expect(screen.getByText("winston")).toBeDefined();
@@ -51,9 +71,18 @@ describe("SaveGate", () => {
 
   it("lists unresolved process stage owners and jumps Fix to the Processes tab", () => {
     const onFix = vi.fn();
-    render(<SaveGate roles={badProcess} onClose={vi.fn()} onSave={vi.fn()} onFix={onFix} />);
+    render(
+      <SaveGate
+        roles={badProcess}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        onFix={onFix}
+      />,
+    );
     expect(
-      screen.getByText("1 role(s) own process stages referencing unknown roles."),
+      screen.getByText(
+        "1 role(s) own process stages referencing unknown roles.",
+      ),
     ).toBeDefined();
     expect(screen.getByText("qa-lead")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Fix →" }));
@@ -62,7 +91,14 @@ describe("SaveGate", () => {
 
   it("fires the Fix callback for hierarchy offenders", () => {
     const onFix = vi.fn();
-    render(<SaveGate roles={twoRoots} onClose={vi.fn()} onSave={vi.fn()} onFix={onFix} />);
+    render(
+      <SaveGate
+        roles={twoRoots}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        onFix={onFix}
+      />,
+    );
     const fixButtons = screen.getAllByRole("button", { name: "Fix →" });
     fireEvent.click(fixButtons[0]!);
     expect(onFix).toHaveBeenCalledWith(expect.any(String), "hierarchy");
@@ -70,14 +106,28 @@ describe("SaveGate", () => {
 
   it("closes on Cancel", () => {
     const onClose = vi.fn();
-    render(<SaveGate roles={validTeam} onClose={onClose} onSave={vi.fn()} onFix={vi.fn()} />);
+    render(
+      <SaveGate
+        roles={validTeam}
+        onClose={onClose}
+        onSave={vi.fn()}
+        onFix={vi.fn()}
+      />,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("closes on Escape from the dialog", () => {
     const onClose = vi.fn();
-    render(<SaveGate roles={validTeam} onClose={onClose} onSave={vi.fn()} onFix={vi.fn()} />);
+    render(
+      <SaveGate
+        roles={validTeam}
+        onClose={onClose}
+        onSave={vi.fn()}
+        onFix={vi.fn()}
+      />,
+    );
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });

@@ -7,14 +7,41 @@ import {
 } from "@/lib/team-builder/bff";
 
 const roles: TeamBuilderSourceRole[] = [
-  { name: "CEO", namespace: "default", uid: "role-ceo", defaultSkills: ["planning"] },
-  { name: "Backend Dev", namespace: "default", uid: "role-backend", defaultSkills: ["go", "k8s"] },
-  { name: "Review Bot", namespace: "default", uid: "role-review", defaultSkills: [] },
+  {
+    name: "CEO",
+    namespace: "default",
+    uid: "role-ceo",
+    defaultSkills: ["planning"],
+  },
+  {
+    name: "Backend Dev",
+    namespace: "default",
+    uid: "role-backend",
+    defaultSkills: ["go", "k8s"],
+  },
+  {
+    name: "Review Bot",
+    namespace: "default",
+    uid: "role-review",
+    defaultSkills: [],
+  },
 ];
 
 const agents: AgentWire[] = [
-  { id: "a1", name: "alphadog", namespace: "default", role: "Backend Dev", skillCount: 2 },
-  { id: "a2", name: "reviewer-01", namespace: "default", role: "Review Bot", skillCount: 1 },
+  {
+    id: "a1",
+    name: "alphadog",
+    namespace: "default",
+    role: "Backend Dev",
+    skillCount: 2,
+  },
+  {
+    id: "a2",
+    name: "reviewer-01",
+    namespace: "default",
+    role: "Review Bot",
+    skillCount: 1,
+  },
   { id: "a3", name: "unbound", namespace: "default", skillCount: 0 },
 ];
 
@@ -34,13 +61,18 @@ describe("mapRosterToTeamBuilder", () => {
       { ...roles[0], spec: { reportsTo: null } },
       {
         ...roles[1],
-        spec: { reportsTo: "CEO", process: [{ stage: "intake", roleRef: "CEO" }] },
+        spec: {
+          reportsTo: "CEO",
+          process: [{ stage: "intake", roleRef: "CEO" }],
+        },
       },
     ];
     const projection = mapRosterToTeamBuilder(withSpec, []);
     expect(projection.roles[0].reportsTo).toBeNull();
     expect(projection.roles[1].reportsTo).toBe("CEO");
-    expect(projection.roles[1].process).toEqual([{ stage: "intake", roleRef: "CEO" }]);
+    expect(projection.roles[1].process).toEqual([
+      { stage: "intake", roleRef: "CEO" },
+    ]);
   });
 
   it("indexes bound agent names and inherited skill chips by engine role id", () => {

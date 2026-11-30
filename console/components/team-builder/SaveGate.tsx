@@ -11,7 +11,11 @@
 
 import { useEffect, useRef } from "react";
 
-import { deriveTeamBuilderState, type InvariantId, type TeamBuilderRole } from "@/lib/team-builder";
+import {
+  deriveTeamBuilderState,
+  type InvariantId,
+  type TeamBuilderRole,
+} from "@/lib/team-builder";
 
 /** The panel a Fix -> jump lands on, per rule. */
 export type SaveGateFixTab = "hierarchy" | "processes";
@@ -35,7 +39,8 @@ export function SaveGate({ roles, onClose, onSave, onFix }: SaveGateProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   // The engine owns the rules; the gate only renders them.
   const state = deriveTeamBuilderState(roles);
-  const nameOf = (id: string): string => state.roles.find((role) => role.id === id)?.name ?? id;
+  const nameOf = (id: string): string =>
+    state.roles.find((role) => role.id === id)?.name ?? id;
 
   useEffect(() => {
     // Focus the dialog itself so keyboard users land inside the gate.
@@ -65,7 +70,9 @@ export function SaveGate({ roles, onClose, onSave, onFix }: SaveGateProps) {
         tabIndex={-1}
         className={
           "team-builder__gate" +
-          (state.valid ? " team-builder__gate--valid" : " team-builder__gate--invalid")
+          (state.valid
+            ? " team-builder__gate--valid"
+            : " team-builder__gate--invalid")
         }
         style={{
           background: "var(--background, #fff)",
@@ -93,25 +100,47 @@ export function SaveGate({ roles, onClose, onSave, onFix }: SaveGateProps) {
               key={invariant.id}
               className={
                 "team-builder__gate-rule " +
-                (invariant.ok ? "team-builder__gate-rule--ok" : "team-builder__gate-rule--fail")
+                (invariant.ok
+                  ? "team-builder__gate-rule--ok"
+                  : "team-builder__gate-rule--fail")
               }
-              style={{ display: "flex", gap: 8, alignItems: "flex-start", margin: "8px 0" }}
+              style={{
+                display: "flex",
+                gap: 8,
+                alignItems: "flex-start",
+                margin: "8px 0",
+              }}
             >
               <span aria-hidden="true" style={{ fontWeight: 700 }}>
                 {invariant.ok ? "✓" : "✗"}
               </span>
               <span>
-                <span style={{ fontWeight: 700 }}>{invariant.ok ? "Pass" : "Fail"}:</span>{" "}
+                <span style={{ fontWeight: 700 }}>
+                  {invariant.ok ? "Pass" : "Fail"}:
+                </span>{" "}
                 {invariant.message}
                 {!invariant.ok && invariant.offenders.length > 0 && (
-                  <ul style={{ listStyle: "none", padding: 0, margin: "4px 0 0 0" }}>
+                  <ul
+                    style={{
+                      listStyle: "none",
+                      padding: 0,
+                      margin: "4px 0 0 0",
+                    }}
+                  >
                     {invariant.offenders.map((offenderId) => (
                       <li key={offenderId} style={{ margin: "2px 0" }}>
-                        <span className="team-builder__gate-offender">{nameOf(offenderId)}</span>{" "}
+                        <span className="team-builder__gate-offender">
+                          {nameOf(offenderId)}
+                        </span>{" "}
                         <button
                           type="button"
                           className="team-builder__gate-fix"
-                          onClick={() => onFix(offenderId, FIX_TAB_BY_INVARIANT[invariant.id])}
+                          onClick={() =>
+                            onFix(
+                              offenderId,
+                              FIX_TAB_BY_INVARIANT[invariant.id],
+                            )
+                          }
                         >
                           Fix →
                         </button>

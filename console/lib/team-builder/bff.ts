@@ -71,11 +71,13 @@ export function mapRosterToTeamBuilder(
   }
 
   const agentNamesByRole: Record<string, string> = {};
-  for (const [roleId, names] of namesByRole) agentNamesByRole[roleId] = names.join(", ");
+  for (const [roleId, names] of namesByRole)
+    agentNamesByRole[roleId] = names.join(", ");
 
   const skillsByRole: Record<string, string[]> = {};
   for (const role of roles) {
-    if (role.defaultSkills.length > 0) skillsByRole[role.uid] = [...role.defaultSkills];
+    if (role.defaultSkills.length > 0)
+      skillsByRole[role.uid] = [...role.defaultSkills];
   }
 
   const mapped: TeamBuilderRole[] = roles.map((role) => ({
@@ -84,14 +86,14 @@ export function mapRosterToTeamBuilder(
     slug: slugFor(role.name),
     ref: role.name,
     reportsTo: role.spec?.reportsTo,
-    process: role.spec?.process?.map(
-      (step): TeamProcessStep => ({ stage: step.stage, roleRef: step.roleRef }),
-    ),
+    process: role.spec?.process?.map((step): TeamProcessStep => ({
+      stage: step.stage,
+      roleRef: step.roleRef,
+    })),
   }));
 
   return { roles: mapped, agentNamesByRole, skillsByRole };
 }
-
 
 /**
  * Save seam (ISI-8027 slice C / ISI-8037): the projection Roles submit
@@ -112,7 +114,10 @@ export function toRoleSpecMerges(roles: TeamBuilderRole[]): RoleSpecMerge[] {
   return roles.map((role) => ({
     ref: role.ref ?? role.slug,
     reportsTo: role.reportsTo ?? null,
-    process: (role.process ?? []).map((step) => ({ stage: step.stage, roleRef: step.roleRef })),
+    process: (role.process ?? []).map((step) => ({
+      stage: step.stage,
+      roleRef: step.roleRef,
+    })),
   }));
 }
 
@@ -123,13 +128,23 @@ export async function saveTeamBuilderRoles(
 ): Promise<void> {
   for (const merge of toRoleSpecMerges(roles)) {
     const qs = team ? "?team=" + encodeURIComponent(team) : "";
-    const res = await fetch("/api/squad/roles/" + encodeURIComponent(merge.ref) + qs, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ spec: { reportsTo: merge.reportsTo, process: merge.process } }),
-    });
+    const res = await fetch(
+      "/api/squad/roles/" + encodeURIComponent(merge.ref) + qs,
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          spec: { reportsTo: merge.reportsTo, process: merge.process },
+        }),
+      },
+    );
     if (!res.ok) {
-      throw new Error("Role merge-PUT failed for " + merge.ref + ": HTTP " + String(res.status));
+      throw new Error(
+        "Role merge-PUT failed for " +
+          merge.ref +
+          ": HTTP " +
+          String(res.status),
+      );
     }
   }
 }

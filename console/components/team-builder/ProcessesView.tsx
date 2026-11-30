@@ -125,13 +125,17 @@ function StageCard(p: StageCardProps) {
           value={step.stage}
           placeholder="stage name"
           aria-label={"Stage " + (index + 1) + " label"}
-          onChange={(event) => p.onUpdate(index, { ...step, stage: event.target.value })}
+          onChange={(event) =>
+            p.onUpdate(index, { ...step, stage: event.target.value })
+          }
         />
         <select
           className="stage-card__owner"
           value={step.roleRef}
           aria-label={"Stage " + (index + 1) + " owner role"}
-          onChange={(event) => p.onUpdate(index, { ...step, roleRef: event.target.value })}
+          onChange={(event) =>
+            p.onUpdate(index, { ...step, roleRef: event.target.value })
+          }
         >
           <option value="" disabled>
             Select owner…
@@ -147,13 +151,21 @@ function StageCard(p: StageCardProps) {
         </select>
       </div>
       <div
-        className={"stage-card__validation stage-card__validation--" + validation.status}
+        className={
+          "stage-card__validation stage-card__validation--" + validation.status
+        }
         role="status"
       >
         <span className="stage-card__validation-icon" aria-hidden="true">
-          {validation.status === "valid" ? "✓" : validation.status === "advisory" ? "⚠" : "✕"}
+          {validation.status === "valid"
+            ? "✓"
+            : validation.status === "advisory"
+              ? "⚠"
+              : "✕"}
         </span>
-        <span className="stage-card__validation-text">{validation.message}</span>
+        <span className="stage-card__validation-text">
+          {validation.message}
+        </span>
         <span className="stage-card__validation-state">
           {validation.status === "valid"
             ? "valid"
@@ -185,14 +197,21 @@ export function ProcessesView({ roles, onSetProcess }: ProcessesViewProps) {
   const [dropTarget, setDropTarget] = useState<number | null>(null);
 
   const selected = managers.find((m) => m.id === selectedId) ?? managers[0];
-  const steps = useMemo<TeamProcessStep[]>(() => selected?.process ?? [], [selected]);
+  const steps = useMemo<TeamProcessStep[]>(
+    () => selected?.process ?? [],
+    [selected],
+  );
 
   const validationCounts = useMemo(() => {
     let invalid = 0;
     let advisory = 0;
     if (selected) {
       for (const step of steps) {
-        const status = validateProcessOwner(state, selected, step.roleRef).status;
+        const status = validateProcessOwner(
+          state,
+          selected,
+          step.roleRef,
+        ).status;
         if (status === "invalid") invalid += 1;
         else if (status === "advisory") advisory += 1;
       }
@@ -221,7 +240,8 @@ export function ProcessesView({ roles, onSetProcess }: ProcessesViewProps) {
   };
   const update = (index: number, step: TeamProcessStep) =>
     setSteps(steps.map((s, i) => (i === index ? step : s)));
-  const remove = (index: number) => setSteps(steps.filter((_, i) => i !== index));
+  const remove = (index: number) =>
+    setSteps(steps.filter((_, i) => i !== index));
   const move = (index: number, delta: -1 | 1) =>
     setSteps(moveProcessStep(steps, index, delta));
   const addStage = () => setSteps([...steps, { stage: "", roleRef: "" }]);
@@ -254,7 +274,8 @@ export function ProcessesView({ roles, onSetProcess }: ProcessesViewProps) {
                 <button
                   type="button"
                   className={
-                    "team-processes__manager" + (active ? " team-processes__manager--active" : "")
+                    "team-processes__manager" +
+                    (active ? " team-processes__manager--active" : "")
                   }
                   aria-current={active ? "true" : undefined}
                   onClick={() => {
@@ -264,9 +285,14 @@ export function ProcessesView({ roles, onSetProcess }: ProcessesViewProps) {
                   }}
                 >
                   <span className="team-processes__manager-name">{m.name}</span>
-                  <span className="team-processes__manager-slug">role: {m.slug}</span>
+                  <span className="team-processes__manager-slug">
+                    role: {m.slug}
+                  </span>
                   {procCount > 0 && (
-                    <span className="team-processes__manager-proc" title={procCount + " process stage(s)"}>
+                    <span
+                      className="team-processes__manager-proc"
+                      title={procCount + " process stage(s)"}
+                    >
                       <span aria-hidden="true">⚙</span> {procCount}
                     </span>
                   )}
@@ -290,7 +316,8 @@ export function ProcessesView({ roles, onSetProcess }: ProcessesViewProps) {
       >
         <header className="team-processes__head">
           <h2>
-            {selected.name} <span className="team-processes__head-role">· {selected.slug}</span>
+            {selected.name}{" "}
+            <span className="team-processes__head-role">· {selected.slug}</span>
           </h2>
           <p className="team-processes__head-sub">
             Process pipeline — drag stages to reorder
@@ -350,7 +377,11 @@ export function ProcessesView({ roles, onSetProcess }: ProcessesViewProps) {
             No stages yet — add the first stage below.
           </p>
         )}
-        <button type="button" className="team-processes__add-stage" onClick={addStage}>
+        <button
+          type="button"
+          className="team-processes__add-stage"
+          onClick={addStage}
+        >
           + Add stage
         </button>
       </section>
@@ -364,27 +395,44 @@ export function ProcessesView({ roles, onSetProcess }: ProcessesViewProps) {
           notifications up the chain).
         </p>
         <p className="team-processes__rail-text">
-          <span className="team-processes__rail-field">Field written: Role.spec.process[]</span>{" "}
+          <span className="team-processes__rail-field">
+            Field written: Role.spec.process[]
+          </span>{" "}
           — the ordered {"{ stage, roleRef }"} list edited here, stored on the
           manager&apos;s Role.
         </p>
         <h3>Owner states</h3>
         <ul className="team-processes__legend">
           <li>
-            <span className="team-processes__legend-icon team-processes__legend-icon--ok" aria-hidden="true">✓</span>
+            <span
+              className="team-processes__legend-icon team-processes__legend-icon--ok"
+              aria-hidden="true"
+            >
+              ✓
+            </span>
             <span>
               <strong>Valid</strong> — the owner is a role in the team.
             </span>
           </li>
           <li>
-            <span className="team-processes__legend-icon team-processes__legend-icon--warn" aria-hidden="true">⚠</span>
+            <span
+              className="team-processes__legend-icon team-processes__legend-icon--warn"
+              aria-hidden="true"
+            >
+              ⚠
+            </span>
             <span>
               <strong>Cross-team</strong> — the owner exists but is not a direct
               report of this manager; allowed, advisory.
             </span>
           </li>
           <li>
-            <span className="team-processes__legend-icon team-processes__legend-icon--bad" aria-hidden="true">✕</span>
+            <span
+              className="team-processes__legend-icon team-processes__legend-icon--bad"
+              aria-hidden="true"
+            >
+              ✕
+            </span>
             <span>
               <strong>Invalid</strong> — the owner is not a role in this team;
               blocks Save.

@@ -26,16 +26,19 @@ export default async function AgentsTeamPage({
   const scopedTeam = v.access === "admin" ? team : undefined;
   // ?tab= deep link into the shell (default: Hierarchy).
   const initialTab =
-    tab === "processes" || tab === "templates" || tab === "agents" ? tab : undefined;
+    tab === "processes" || tab === "templates" || tab === "agents"
+      ? tab
+      : undefined;
 
   return (
     <main className="agents-team-page">
       <header className="agents-team-page__head">
         <h1>Agents &amp; Team</h1>
         <p className="muted">
-          Build the org before you run it — the Hierarchy tab draws the reporting
-          tree with live admission rules; Processes and Templates arrive with the
-          next slices; the Agents tab keeps the full roster, roles and skills.
+          Build the org before you run it — the Hierarchy tab draws the
+          reporting tree with live admission rules; Processes and Templates
+          arrive with the next slices; the Agents tab keeps the full roster,
+          roles and skills.
         </p>
       </header>
       <TeamBuilderShell team={scopedTeam} initialTab={initialTab} />

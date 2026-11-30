@@ -27,7 +27,6 @@ export async function GET(
   return proxyJson(req, `/api/squad/roles/${name}${qs}`);
 }
 
-
 // PUT (ISI-8027 slice C / ISI-8037): the team-builder Save gate submits
 // Role spec merges (reportsTo + process[]) through this BFF write seam —
 // the same authoring wire the GET above hydrates — via proxyJsonWrite.

@@ -33,9 +33,7 @@ export interface TeamBuilderRole {
 
 /** The three admission rules enforced before a team can be saved. */
 export type InvariantId =
-  | "single-ceo-root"
-  | "acyclic-resolves-to-ceo"
-  | "process-roles-resolve";
+  "single-ceo-root" | "acyclic-resolves-to-ceo" | "process-roles-resolve";
 
 /** State of one admission rule, as rendered by the invariant rail. */
 export interface InvariantResult {

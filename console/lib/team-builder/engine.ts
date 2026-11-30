@@ -43,14 +43,18 @@ function indexKeys(role: TeamBuilderRole): string[] {
     role.name,
     role.slug ? REF_PREFIX + role.slug : undefined,
   ];
-  return keys.filter((key): key is string => typeof key === "string" && key.length > 0);
+  return keys.filter(
+    (key): key is string => typeof key === "string" && key.length > 0,
+  );
 }
 
 /**
  * Derive the full team-builder state: tree, unparented set and the 3
  * admission invariants. Pure — same input, same output; safe in render.
  */
-export function deriveTeamBuilderState(roles: TeamBuilderRole[]): TeamBuilderState {
+export function deriveTeamBuilderState(
+  roles: TeamBuilderRole[],
+): TeamBuilderState {
   // Multi-key roleRef index so whatever ref format the backend uses resolves.
   const byRef = new Map<string, TeamBuilderRole>();
   for (const role of roles) {
@@ -62,7 +66,9 @@ export function deriveTeamBuilderState(roles: TeamBuilderRole[]): TeamBuilderSta
     if (!ref) return undefined;
     const direct = byRef.get(ref);
     if (direct) return direct;
-    const stripped = ref.startsWith(REF_PREFIX) ? ref.slice(REF_PREFIX.length) : ref;
+    const stripped = ref.startsWith(REF_PREFIX)
+      ? ref.slice(REF_PREFIX.length)
+      : ref;
     return stripped === ref ? undefined : byRef.get(stripped);
   };
   const managerOf = (role: TeamBuilderRole): TeamBuilderRole | undefined =>
@@ -94,7 +100,9 @@ export function deriveTeamBuilderState(roles: TeamBuilderRole[]): TeamBuilderSta
     node.children.forEach(mark);
   };
   rootNodes.forEach(mark);
-  const unparented = roles.filter((role) => !reachable.has(role.id)).map((role) => role.id);
+  const unparented = roles
+    .filter((role) => !reachable.has(role.id))
+    .map((role) => role.id);
 
   // Invariant 1 — exactly one CEO root.
   const rootIds = roots.map((role) => role.id);
@@ -106,7 +114,8 @@ export function deriveTeamBuilderState(roles: TeamBuilderRole[]): TeamBuilderSta
         ? "One CEO root: exactly one role has no manager."
         : rootIds.length === 0
           ? "No CEO root: no role is without a manager."
-          : rootIds.length + " roles have no manager; exactly one CEO root is allowed.",
+          : rootIds.length +
+            " roles have no manager; exactly one CEO root is allowed.",
     offenders: rootIds.length === 1 ? [] : rootIds,
   };
 
@@ -133,7 +142,8 @@ export function deriveTeamBuilderState(roles: TeamBuilderRole[]): TeamBuilderSta
     message:
       chainOffenders.size === 0
         ? "Every role resolves up to the CEO with no cycles."
-        : chainOffenders.size + " role(s) cannot reach the CEO (cycle or missing manager).",
+        : chainOffenders.size +
+          " role(s) cannot reach the CEO (cycle or missing manager).",
     offenders: [...chainOffenders],
   };
 
@@ -153,8 +163,11 @@ export function deriveTeamBuilderState(roles: TeamBuilderRole[]): TeamBuilderSta
       badProcessOwners.size === 0
         ? processSteps === 0
           ? "No process stages yet; none reference missing roles."
-          : "All " + processSteps + " process stage(s) reference existing team roles."
-        : badProcessOwners.size + " role(s) own process stages referencing unknown roles.",
+          : "All " +
+            processSteps +
+            " process stage(s) reference existing team roles."
+        : badProcessOwners.size +
+          " role(s) own process stages referencing unknown roles.",
     offenders: [...badProcessOwners],
   };
 

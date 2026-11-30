@@ -39,7 +39,9 @@ export function validateProcessOwner(
     return {
       status: "invalid",
       message: roleRef
-        ? 'Owner "' + roleRef + '" is not a role in this team — pick an existing role or add it first.'
+        ? 'Owner "' +
+          roleRef +
+          '" is not a role in this team — pick an existing role or add it first.'
         : "No owner yet — pick the role that runs this stage.",
     };
   }
@@ -54,7 +56,9 @@ export function validateProcessOwner(
   return {
     status: "advisory",
     message:
-      owner.name + " is not a direct report of " + manager.name +
+      owner.name +
+      " is not a direct report of " +
+      manager.name +
       " — cross-team hand-off (allowed).",
     owner,
   };

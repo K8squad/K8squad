@@ -31,7 +31,10 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 
 import { AgentsTeamWorkspace } from "@/components/agents/roster/AgentsTeamWorkspace";
-import { RosterError, RosterLoading } from "@/components/agents/roster/StateViews";
+import {
+  RosterError,
+  RosterLoading,
+} from "@/components/agents/roster/StateViews";
 import { loadRoster } from "@/lib/agents/roster";
 import { HierarchyView } from "./HierarchyView";
 import { ProcessesView } from "./ProcessesView";
@@ -62,13 +65,22 @@ export interface TeamBuilderShellProps {
   initialTab?: TeamBuilderTabId;
 }
 
-export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilderShellProps) {
+export function TeamBuilderShell({
+  team,
+  initialTab = "hierarchy",
+}: TeamBuilderShellProps) {
   const [activeTab, setActiveTab] = useState<TeamBuilderTabId>(initialTab);
-  const [projection, setProjection] = useState<TeamBuilderProjection | null>(null);
-  const [loadState, setLoadState] = useState<"loading" | "error" | "ok">("loading");
+  const [projection, setProjection] = useState<TeamBuilderProjection | null>(
+    null,
+  );
+  const [loadState, setLoadState] = useState<"loading" | "error" | "ok">(
+    "loading",
+  );
   const [nonce, setNonce] = useState(0);
   const [saveGateOpen, setSaveGateOpen] = useState(false);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "error">("idle");
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "error">(
+    "idle",
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -97,7 +109,9 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
         ? {
             ...p,
             roles: p.roles.map((role) =>
-              role.id === roleId ? { ...role, reportsTo: managerId ?? undefined } : role,
+              role.id === roleId
+                ? { ...role, reportsTo: managerId ?? undefined }
+                : role,
             ),
           }
         : p,
@@ -110,7 +124,9 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
       p
         ? {
             ...p,
-            roles: p.roles.map((role) => (role.id === roleId ? { ...role, process } : role)),
+            roles: p.roles.map((role) =>
+              role.id === roleId ? { ...role, process } : role,
+            ),
           }
         : p,
     );
@@ -139,7 +155,9 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
     window.setTimeout(() => {
       const node =
         document.getElementById("team-builder-role-" + roleId) ??
-        document.querySelector<HTMLElement>("[data-role-id=" + JSON.stringify(roleId) + "]");
+        document.querySelector<HTMLElement>(
+          "[data-role-id=" + JSON.stringify(roleId) + "]",
+        );
       node?.scrollIntoView({ block: "center" });
       node?.focus();
     }, 0);
@@ -149,7 +167,8 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
     const current = TAB_ORDER.indexOf(activeTab);
     let next: number | null = null;
     if (event.key === "ArrowRight") next = (current + 1) % TAB_ORDER.length;
-    else if (event.key === "ArrowLeft") next = (current - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+    else if (event.key === "ArrowLeft")
+      next = (current - 1 + TAB_ORDER.length) % TAB_ORDER.length;
     else if (event.key === "Home") next = 0;
     else if (event.key === "End") next = TAB_ORDER.length - 1;
     if (next == null) return;
@@ -162,7 +181,11 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
 
   return (
     <div className="team-builder">
-      <div className="team-builder__tabs" role="tablist" aria-label="Team Builder sections">
+      <div
+        className="team-builder__tabs"
+        role="tablist"
+        aria-label="Team Builder sections"
+      >
         {TABS.map((tab) => {
           const selected = tab.id === activeTab;
           return (
@@ -174,7 +197,10 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
               aria-selected={selected}
               aria-controls={"team-builder-panel-" + tab.id}
               tabIndex={selected ? 0 : -1}
-              className={"team-builder__tab" + (selected ? " team-builder__tab--active" : "")}
+              className={
+                "team-builder__tab" +
+                (selected ? " team-builder__tab--active" : "")
+              }
               onClick={() => setActiveTab(tab.id)}
               onKeyDown={onTabKeyDown}
             >
@@ -189,12 +215,19 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
 
       {loadState === "ok" && projection != null && (
         <div className="team-builder__savebar">
-          <button type="button" className="team-builder__save" onClick={() => setSaveGateOpen(true)}>
+          <button
+            type="button"
+            className="team-builder__save"
+            onClick={() => setSaveGateOpen(true)}
+          >
             <span aria-hidden="true">💾</span> Save team…
           </button>
           {saveState === "saving" && <span role="status">Saving…</span>}
           {saveState === "error" && (
-            <span role="alert">Save failed — the server rejected the team; fix the rules and retry.</span>
+            <span role="alert">
+              Save failed — the server rejected the team; fix the rules and
+              retry.
+            </span>
           )}
         </div>
       )}
@@ -223,7 +256,10 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
           ) : projection == null ? (
             <RosterLoading />
           ) : (
-            <ProcessesView roles={projection.roles} onSetProcess={onSetProcess} />
+            <ProcessesView
+              roles={projection.roles}
+              onSetProcess={onSetProcess}
+            />
           ))}
         {activeTab === "templates" &&
           (loadState === "error" ? (
@@ -236,7 +272,12 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
               onApplyTemplate={(templateRoles) =>
                 setProjection((p) =>
                   p
-                    ? { ...p, roles: templateRoles, agentNamesByRole: {}, skillsByRole: {} }
+                    ? {
+                        ...p,
+                        roles: templateRoles,
+                        agentNamesByRole: {},
+                        skillsByRole: {},
+                      }
                     : p,
                 )
               }
@@ -266,7 +307,10 @@ function TeamBuilderSlicePlaceholder({
   description: string;
 }) {
   return (
-    <section className="team-builder__placeholder" aria-label={title + " (staged for " + slice + ")"}>
+    <section
+      className="team-builder__placeholder"
+      aria-label={title + " (staged for " + slice + ")"}
+    >
       <h2>
         <span aria-hidden="true">🚧</span> {title} — coming with {slice}
       </h2>

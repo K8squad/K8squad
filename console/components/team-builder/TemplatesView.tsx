@@ -9,7 +9,10 @@
 
 import { useState } from "react";
 
-import { deriveTeamBuilderState, type TeamBuilderRole } from "@/lib/team-builder";
+import {
+  deriveTeamBuilderState,
+  type TeamBuilderRole,
+} from "@/lib/team-builder";
 import { TEAM_TEMPLATES, applyTemplate } from "@/lib/team-builder/templates";
 
 export interface TemplatesViewProps {
@@ -19,11 +22,16 @@ export interface TemplatesViewProps {
   onApplyTemplate: (roles: TeamBuilderRole[]) => void;
 }
 
-function templateStats(roles: TeamBuilderRole[]): { roleCount: number; managerCount: number } {
+function templateStats(roles: TeamBuilderRole[]): {
+  roleCount: number;
+  managerCount: number;
+} {
   // Reuse the shared engine: managers = non-root roles that are reportsTo
   // targets of at least one other role.
   const state = deriveTeamBuilderState(roles);
-  const rootIds = new Set(state.roles.filter((role) => !role.reportsTo).map((role) => role.id));
+  const rootIds = new Set(
+    state.roles.filter((role) => !role.reportsTo).map((role) => role.id),
+  );
   const managerIds = new Set<string>();
   for (const role of state.roles) {
     if (!role.reportsTo) continue;
@@ -37,11 +45,15 @@ export function TemplatesView({ roles, onApplyTemplate }: TemplatesViewProps) {
   const [pendingId, setPendingId] = useState<string | null>(null);
 
   return (
-    <section className="team-builder__templates" aria-labelledby="team-builder-templates-title">
+    <section
+      className="team-builder__templates"
+      aria-labelledby="team-builder-templates-title"
+    >
       <h2 id="team-builder-templates-title">Team templates</h2>
       <p>
-        Start from a shaped squad, then edit the hierarchy and processes. Applying a template
-        replaces the current {roles.length} role(s) in the builder.
+        Start from a shaped squad, then edit the hierarchy and processes.
+        Applying a template replaces the current {roles.length} role(s) in the
+        builder.
       </p>
       <ul className="team-builder__template-list">
         {TEAM_TEMPLATES.map((template) => {
@@ -56,7 +68,8 @@ export function TemplatesView({ roles, onApplyTemplate }: TemplatesViewProps) {
               }
             >
               <h3>
-                <span aria-hidden="true">{template.legacy ? "▤" : "▣"}</span> {template.name}
+                <span aria-hidden="true">{template.legacy ? "▤" : "▣"}</span>{" "}
+                {template.name}
                 {template.legacy && (
                   <span className="team-builder__template-legacy">
                     <span aria-hidden="true">⌛</span> Legacy — de-emphasized
@@ -74,7 +87,10 @@ export function TemplatesView({ roles, onApplyTemplate }: TemplatesViewProps) {
                   role="group"
                   aria-label={"Apply " + template.name}
                 >
-                  <span>Replace the current {roles.length} role(s) with {template.name}?</span>
+                  <span>
+                    Replace the current {roles.length} role(s) with{" "}
+                    {template.name}?
+                  </span>
                   <button
                     type="button"
                     className="team-builder__template-apply"

@@ -69,7 +69,10 @@ describe("process owner validation (Processes editor, ISI-8026)", () => {
   it("red owners are the same offenders invariant 3 reports at team level", () => {
     const state = deriveTeamBuilderState([
       role("ceo"),
-      { ...role("winston", "ceo"), process: [{ stage: "prd", roleRef: "qa-lead" }] },
+      {
+        ...role("winston", "ceo"),
+        process: [{ stage: "prd", roleRef: "qa-lead" }],
+      },
       role("coder", "winston"),
       role("architect", "ceo"),
     ]);
@@ -88,8 +91,16 @@ describe("process stage reorder (Processes editor, ISI-8026)", () => {
   const stages = (list: TeamProcessStep[]) => list.map((s) => s.stage);
 
   it("moves a stage up and down", () => {
-    expect(stages(moveProcessStep(steps, 1, -1))).toEqual(["review", "code", "test"]);
-    expect(stages(moveProcessStep(steps, 0, 1))).toEqual(["review", "code", "test"]);
+    expect(stages(moveProcessStep(steps, 1, -1))).toEqual([
+      "review",
+      "code",
+      "test",
+    ]);
+    expect(stages(moveProcessStep(steps, 0, 1))).toEqual([
+      "review",
+      "code",
+      "test",
+    ]);
   });
 
   it("clamps at both ends", () => {
@@ -98,13 +109,29 @@ describe("process stage reorder (Processes editor, ISI-8026)", () => {
   });
 
   it("reorders via drag from -> to", () => {
-    expect(stages(reorderProcessSteps(steps, 2, 0))).toEqual(["test", "code", "review"]);
-    expect(stages(reorderProcessSteps(steps, 0, 2))).toEqual(["review", "test", "code"]);
+    expect(stages(reorderProcessSteps(steps, 2, 0))).toEqual([
+      "test",
+      "code",
+      "review",
+    ]);
+    expect(stages(reorderProcessSteps(steps, 0, 2))).toEqual([
+      "review",
+      "test",
+      "code",
+    ]);
   });
 
   it("drag reorder clamps the target index", () => {
-    expect(stages(reorderProcessSteps(steps, 0, 99))).toEqual(["review", "test", "code"]);
-    expect(stages(reorderProcessSteps(steps, 1, -99))).toEqual(["review", "code", "test"]);
+    expect(stages(reorderProcessSteps(steps, 0, 99))).toEqual([
+      "review",
+      "test",
+      "code",
+    ]);
+    expect(stages(reorderProcessSteps(steps, 1, -99))).toEqual([
+      "review",
+      "code",
+      "test",
+    ]);
   });
 
   it("is pure: no-op drops return the input array unchanged", () => {

@@ -68,12 +68,14 @@ describe("TeamBuilderShell", () => {
     render(<TeamBuilderShell />);
 
     expect(loadRoster).toHaveBeenCalled();
-    expect(screen.getByRole("tab", { name: "Hierarchy" }).getAttribute("aria-selected")).toBe(
-      "true",
-    );
-    expect(screen.getByRole("tab", { name: "Agents" }).getAttribute("aria-selected")).toBe(
-      "false",
-    );
+    expect(
+      screen
+        .getByRole("tab", { name: "Hierarchy" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(
+      screen.getByRole("tab", { name: "Agents" }).getAttribute("aria-selected"),
+    ).toBe("false");
     expect(screen.getByRole("tabpanel")).toBeDefined();
 
     await waitFor(() => {
@@ -89,11 +91,15 @@ describe("TeamBuilderShell", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Agents" }));
     expect(screen.getByTestId("agents-workspace")).toBeDefined();
-    expect(screen.getByRole("tabpanel").getAttribute("id")).toBe("team-builder-panel-agents");
+    expect(screen.getByRole("tabpanel").getAttribute("id")).toBe(
+      "team-builder-panel-agents",
+    );
 
     fireEvent.click(screen.getByRole("tab", { name: "Processes" }));
     await waitFor(() => {
-      expect(screen.getByText("Process pipeline — drag stages to reorder")).toBeDefined();
+      expect(
+        screen.getByText("Process pipeline — drag stages to reorder"),
+      ).toBeDefined();
     });
     expect(screen.getByText("Managers")).toBeDefined();
     expect(screen.getByRole("button", { name: "+ Add stage" })).toBeDefined();
@@ -101,19 +107,29 @@ describe("TeamBuilderShell", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Templates" }));
     expect(screen.getByText("Team templates")).toBeDefined();
     expect(screen.getByText("BMAD Full Squad")).toBeDefined();
-    expect(screen.getAllByRole("button", { name: "Apply template" })).toHaveLength(4);
+    expect(
+      screen.getAllByRole("button", { name: "Apply template" }),
+    ).toHaveLength(4);
   });
 
   it("navigates the tablist with arrow keys", () => {
     loadRoster.mockResolvedValue(roster);
     render(<TeamBuilderShell />);
 
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Hierarchy" }), { key: "ArrowRight" });
-    expect(screen.getByRole("tab", { name: "Processes" }).getAttribute("aria-selected")).toBe(
-      "true",
-    );
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Processes" }), { key: "End" });
-    expect(screen.getByRole("tab", { name: "Agents" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Hierarchy" }), {
+      key: "ArrowRight",
+    });
+    expect(
+      screen
+        .getByRole("tab", { name: "Processes" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Processes" }), {
+      key: "End",
+    });
+    expect(
+      screen.getByRole("tab", { name: "Agents" }).getAttribute("aria-selected"),
+    ).toBe("true");
   });
 
   it("reparents a role through the Hierarchy Change manager menu (local state, rail re-derives)", async () => {
@@ -123,8 +139,12 @@ describe("TeamBuilderShell", () => {
     await waitFor(() => {
       expect(screen.getByText("Team valid")).toBeDefined();
     });
-    fireEvent.click(screen.getByRole("button", { name: "Change manager for Backend Dev" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "No manager (CEO root)" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change manager for Backend Dev" }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "No manager (CEO root)" }),
+    );
     await waitFor(() => {
       expect(screen.getAllByText("no manager").length).toBeGreaterThan(0);
     });

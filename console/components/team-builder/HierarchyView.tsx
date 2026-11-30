@@ -49,14 +49,22 @@ function RoleCard(p: NodeProps) {
   return (
     <div className="role-card" data-testid={"role-card-" + role.id}>
       <div className="role-card__head">
-        {isCeo && <span className="role-card__crown" aria-hidden="true">♛</span>}
+        {isCeo && (
+          <span className="role-card__crown" aria-hidden="true">
+            ♛
+          </span>
+        )}
         {isCeo && <span className="role-card__rootbadge">CEO root</span>}
         {!isCeo && isRoot && (
-          <span className="role-card__rootbadge role-card__rootbadge--orphan">no manager</span>
+          <span className="role-card__rootbadge role-card__rootbadge--orphan">
+            no manager
+          </span>
         )}
         <span className="role-card__name">{role.name}</span>
         <span className="role-card__slug">role: {role.slug}</span>
-        {procCount > 0 && <span className="role-card__proc">{procCount} proc</span>}
+        {procCount > 0 && (
+          <span className="role-card__proc">{procCount} proc</span>
+        )}
         <button
           type="button"
           className="role-card__menu-trigger"
@@ -68,16 +76,24 @@ function RoleCard(p: NodeProps) {
         </button>
       </div>
       {agent && <div className="role-card__agent">{agent}</div>}
-      {isCeo && <div className="role-card__reports-note">reports to: Human / Board</div>}
+      {isCeo && (
+        <div className="role-card__reports-note">reports to: Human / Board</div>
+      )}
       {skills.length > 0 && (
         <div className="role-card__chips">
           {skills.map((s) => (
-            <span key={s} className="chip">{s}</span>
+            <span key={s} className="chip">
+              {s}
+            </span>
           ))}
         </div>
       )}
       {menuOpen && (
-        <div className="role-card__menu" role="menu" aria-label={"Manager options for " + role.name}>
+        <div
+          className="role-card__menu"
+          role="menu"
+          aria-label={"Manager options for " + role.name}
+        >
           <button
             type="button"
             role="menuitem"
@@ -131,7 +147,10 @@ function RoleNode(p: NodeProps) {
 
 /** Engine-driven org chart: spine tree, invariant rail, unparented tray. */
 export function HierarchyView(props: HierarchyViewProps) {
-  const state = useMemo(() => deriveTeamBuilderState(props.roles), [props.roles]);
+  const state = useMemo(
+    () => deriveTeamBuilderState(props.roles),
+    [props.roles],
+  );
   const [openMenuFor, setOpenMenuFor] = useState<string | null>(null);
   const unparentedRoles = state.unparented
     .map((id) => state.roles.find((r) => r.id === id))
@@ -155,10 +174,13 @@ export function HierarchyView(props: HierarchyViewProps) {
         <section className="team-hierarchy__tray" aria-label="Unparented roles">
           <h2>Unparented</h2>
           <p className="team-hierarchy__tray-hint">
-            Roles without a place in the tree block Save — assign a manager to move them in.
+            Roles without a place in the tree block Save — assign a manager to
+            move them in.
           </p>
           {unparentedRoles.length === 0 && (
-            <p className="team-hierarchy__tray-hint">None — every role is in the tree.</p>
+            <p className="team-hierarchy__tray-hint">
+              None — every role is in the tree.
+            </p>
           )}
           {unparentedRoles.map((role) => (
             <RoleCard
@@ -171,7 +193,11 @@ export function HierarchyView(props: HierarchyViewProps) {
             />
           ))}
           {props.onAddRole && (
-            <button type="button" className="team-hierarchy__add" onClick={props.onAddRole}>
+            <button
+              type="button"
+              className="team-hierarchy__add"
+              onClick={props.onAddRole}
+            >
               + Add role
             </button>
           )}
@@ -182,22 +208,32 @@ export function HierarchyView(props: HierarchyViewProps) {
         {state.invariants.map((inv) => (
           <div
             key={inv.id}
-            className={"invariant " + (inv.ok ? "invariant--ok" : "invariant--bad")}
+            className={
+              "invariant " + (inv.ok ? "invariant--ok" : "invariant--bad")
+            }
           >
-            <span className="invariant__icon" aria-hidden="true">{inv.ok ? "✓" : "!"}</span>
+            <span className="invariant__icon" aria-hidden="true">
+              {inv.ok ? "✓" : "!"}
+            </span>
             <div>
               <div className="invariant__text">{inv.message}</div>
-              <div className="invariant__state">{inv.ok ? "ok" : "failing"}</div>
+              <div className="invariant__state">
+                {inv.ok ? "ok" : "failing"}
+              </div>
             </div>
           </div>
         ))}
         <span
           className={
             "team-hierarchy__pill " +
-            (state.valid ? "team-hierarchy__pill--ok" : "team-hierarchy__pill--bad")
+            (state.valid
+              ? "team-hierarchy__pill--ok"
+              : "team-hierarchy__pill--bad")
           }
         >
-          {state.valid ? "Team valid" : failing + " rule" + (failing === 1 ? "" : "s") + " failing"}
+          {state.valid
+            ? "Team valid"
+            : failing + " rule" + (failing === 1 ? "" : "s") + " failing"}
         </span>
       </aside>
     </div>
