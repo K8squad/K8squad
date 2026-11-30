@@ -8,7 +8,12 @@
 //   spine tree, invariant rail, unparented tray, Change-manager reparenting.
 //   Reparenting edits the local projection (the rail + tray re-derive live);
 //   persistence rides the squad BFF merge-PUT with the Save gate in slice C.
-// - Processes  — staged placeholder (slice B: the process editor).
+// - Processes  — the engine-driven per-manager pipeline editor (ProcessesView,
+//   ISI-8026 slice B): manager list, ordered stage cards with owner roleRef
+//   dropdowns (drag handle + move-up/move-down), inline owner validation
+//   (green / amber advisory / red blocks Save) and the right-rail explainer.
+//   Edits update the local projection; persistence rides the squad BFF
+//   merge-PUT with the Save gate in slice C.
 // - Templates  — staged placeholder (slice C: templates + Save gate).
 // - Agents     — the shipped AgentsTeamWorkspace roster surface (ISI-5362),
 //   unchanged: the flat /agents-team list becomes this tab, per the brief.
@@ -29,11 +34,13 @@ import { AgentsTeamWorkspace } from "@/components/agents/roster/AgentsTeamWorksp
 import { RosterError, RosterLoading } from "@/components/agents/roster/StateViews";
 import { loadRoster } from "@/lib/agents/roster";
 import { HierarchyView } from "./HierarchyView";
+import { ProcessesView } from "./ProcessesView";
 import {
   mapRosterToTeamBuilder,
   type TeamBuilderProjection,
   type TeamBuilderSourceRole,
 } from "@/lib/team-builder/bff";
+import type { TeamProcessStep } from "@/lib/team-builder";
 
 const TABS = [
   { id: "hierarchy", label: "Hierarchy", icon: "🗂" },
@@ -87,6 +94,18 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
             roles: p.roles.map((role) =>
               role.id === roleId ? { ...role, reportsTo: managerId ?? undefined } : role,
             ),
+          }
+        : p,
+    );
+  };
+
+  /** Edit a manager's pipeline — the engine re-derives validation live. */
+  const onSetProcess = (roleId: string, process: TeamProcessStep[]) => {
+    setProjection((p) =>
+      p
+        ? {
+            ...p,
+            roles: p.roles.map((role) => (role.id === roleId ? { ...role, process } : role)),
           }
         : p,
     );
@@ -153,13 +172,14 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
               onSetManager={onSetManager}
             />
           ))}
-        {activeTab === "processes" && (
-          <TeamBuilderSlicePlaceholder
-            title="Processes"
-            slice="slice B"
-            description="The per-role process editor — stages, owners and the flow between roles — lands next, on this same engine and branch."
-          />
-        )}
+        {activeTab === "processes" &&
+          (loadState === "error" ? (
+            <RosterError onRetry={() => setNonce((n) => n + 1)} />
+          ) : projection == null ? (
+            <RosterLoading />
+          ) : (
+            <ProcessesView roles={projection.roles} onSetProcess={onSetProcess} />
+          ))}
         {activeTab === "templates" && (
           <TeamBuilderSlicePlaceholder
             title="Templates"

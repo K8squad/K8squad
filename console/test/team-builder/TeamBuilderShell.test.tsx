@@ -83,7 +83,7 @@ describe("TeamBuilderShell", () => {
     expect(screen.getByText("alphadog")).toBeDefined();
   });
 
-  it("switches tabs: the Agents tab mounts the roster workspace, stubs stage slices B/C", async () => {
+  it("switches tabs: Agents mounts the roster workspace, Processes mounts the pipeline editor (slice B), Templates stays staged", async () => {
     loadRoster.mockResolvedValue(roster);
     render(<TeamBuilderShell />);
 
@@ -92,7 +92,11 @@ describe("TeamBuilderShell", () => {
     expect(screen.getByRole("tabpanel").getAttribute("id")).toBe("team-builder-panel-agents");
 
     fireEvent.click(screen.getByRole("tab", { name: "Processes" }));
-    expect(screen.getByText("Processes — coming with slice B")).toBeDefined();
+    await waitFor(() => {
+      expect(screen.getByText("Process pipeline — drag stages to reorder")).toBeDefined();
+    });
+    expect(screen.getByText("Managers")).toBeDefined();
+    expect(screen.getByRole("button", { name: "+ Add stage" })).toBeDefined();
 
     fireEvent.click(screen.getByRole("tab", { name: "Templates" }));
     expect(screen.getByText("Templates — coming with slice C")).toBeDefined();
