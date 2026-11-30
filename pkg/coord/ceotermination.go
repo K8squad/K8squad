@@ -189,8 +189,8 @@ func TerminateAtHuman(ctx context.Context, tx *sql.Tx, workItemID, runID, princi
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO coord.audit_log
 		       (work_item_id, run_id, event_type, principal, to_state, payload)
-		VALUES ($1::uuid, $2::uuid, 'ceo_escalation_surfaced', $3, $4,
-		        jsonb_build_object('from_agent', $5, 'kind', $4, 'card', $6))`,
+		VALUES ($1::uuid, $2::uuid, 'ceo_escalation_surfaced', $3::text, $4::text,
+		        jsonb_build_object('from_agent', $5::text, 'kind', $4::text, 'card', $6::text))`,
 		workItemID, runID, principal, kind, agent.String, cardID); err != nil {
 		return fmt.Errorf("coord.TerminateAtHuman: audit: %w", err)
 	}

@@ -224,8 +224,8 @@ func PushUpwardHandoff(ctx context.Context, tx *sql.Tx, workItemID, runID, princ
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO coord.audit_log
 		       (work_item_id, run_id, event_type, principal, to_state, payload)
-		VALUES ($1::uuid, $2::uuid, 'upward_handoff_pushed', $3, $4,
-		        jsonb_build_object('from_agent', $5, 'manager', $6, 'kind', $4))`,
+		VALUES ($1::uuid, $2::uuid, 'upward_handoff_pushed', $3::text, $4::text,
+		        jsonb_build_object('from_agent', $5::text, 'manager', $6::text, 'kind', $4::text))`,
 		workItemID, runID, principal, kind, agent.String, manager); err != nil {
 		return fmt.Errorf("coord.PushUpwardHandoff: audit: %w", err)
 	}
