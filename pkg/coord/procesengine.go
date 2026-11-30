@@ -221,9 +221,9 @@ func AdvanceManagerProcess(ctx context.Context, tx *sql.Tx, workItemID, runID, p
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO coord.audit_log
 			       (work_item_id, run_id, event_type, principal, to_state, payload)
-			VALUES ($1::uuid, $2::uuid, 'process_hop_budget_exhausted', $3, $4,
-			        jsonb_build_object('manager', $3, 'from_agent', $5,
-			                           'chain_root', $6, 'stage', $4))`,
+			VALUES ($1::uuid, $2::uuid, 'process_hop_budget_exhausted', $3::text, $4::text,
+			        jsonb_build_object('manager', $3::text, 'from_agent', $5::text,
+			                           'chain_root', $6::text, 'stage', $4::text))`,
 			workItemID, runID, principal, completed.Stage, fromAgent, root); err != nil {
 			return false, fmt.Errorf("coord.AdvanceManagerProcess: budget audit: %w", err)
 		}
@@ -289,9 +289,9 @@ func AdvanceManagerProcess(ctx context.Context, tx *sql.Tx, workItemID, runID, p
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO coord.audit_log
 		       (work_item_id, run_id, event_type, principal, to_state, payload)
-		VALUES ($1::uuid, $2::uuid, 'process_stage_dispatched', $3, $4,
-		        jsonb_build_object('manager', $3, 'from_agent', $5, 'completed_stage', $6,
-		                           'dispatched_to', $7, 'chain_root', $8, 'created_item', $9))`,
+		VALUES ($1::uuid, $2::uuid, 'process_stage_dispatched', $3::text, $4::text,
+		        jsonb_build_object('manager', $3::text, 'from_agent', $5::text, 'completed_stage', $6::text,
+		                           'dispatched_to', $7::text, 'chain_root', $8::text, 'created_item', $9::text))`,
 		workItemID, runID, principal, next.Stage, fromAgent, completed.Stage, next.Agent, root, created); err != nil {
 		return false, fmt.Errorf("coord.AdvanceManagerProcess: audit: %w", err)
 	}
