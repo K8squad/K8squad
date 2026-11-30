@@ -17,6 +17,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/K8squad/K8squad/pkg/a2a"
 	"github.com/K8squad/K8squad/pkg/telemetry"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -613,5 +616,134 @@ func TestSupervisorHandleTaskLegacyFallbackKeepsCredentialGraft(t *testing.T) {
 	got := handleTaskTraceID(t, exp, 0)
 	if got != runTraceID {
 		t.Errorf("supervisor.handle_task traceID = %s, want cached credential trace %s (legacy fallback must be preserved)", got, runTraceID)
+	}
+}
+
+// --- ISI-8036: GET /task/state, the read-only crash-recovery surface ---
+
+// fakeTaskStateEngine stands in for the shim engine on the state endpoint.
+type fakeTaskStateEngine struct {
+	status   a2a.Status
+	statErr  error
+	events   []a2a.Event
+	streamed bool
+}
+
+func (f *fakeTaskStateEngine) GetStatus(context.Context, string) (a2a.Status, error) {
+	return f.status, f.statErr
+}
+
+func (f *fakeTaskStateEngine) StreamEvents(_ context.Context, _ string, fromSeq uint64) (<-chan a2a.Event, error) {
+	f.streamed = true
+	ch := make(chan a2a.Event, len(f.events))
+	for _, ev := range f.events {
+		if ev.Seq > fromSeq {
+			ch <- ev
+		}
+	}
+	close(ch)
+	return ch, nil
+}
+
+// TestServeTaskState_TerminalWithDeliverable (ISI-8036): a terminal task's
+// journal replay surfaces the deliverable message (the agent's own final
+// words) and the terminal state — including the JSON-map payload form the
+// in-process journal can carry.
+func TestServeTaskState_TerminalWithDeliverable(t *testing.T) {
+	engine := &fakeTaskStateEngine{
+		status: a2a.Status{State: a2a.TaskCompleted},
+		events: []a2a.Event{
+			{Seq: 1, A2ATaskID: "run-1", Type: a2a.EventMessage, Payload: map[string]any{"kind": "thinking", "text": "partial"}},
+			{Seq: 2, A2ATaskID: "run-1", Type: a2a.EventTool, Payload: map[string]any{"name": "read"}},
+			{Seq: 3, A2ATaskID: "run-1", Type: a2a.EventMessage, Payload: map[string]any{"kind": "deliverable", "text": "I did the thing."}},
+		},
+	}
+	rec := httptest.NewRecorder()
+	serveTaskState(rec, httptest.NewRequest(http.MethodGet, "/task/state?taskid=run-1", nil), engine)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var resp taskStateResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.TaskID != "run-1" || resp.State != string(a2a.TaskCompleted) {
+		t.Fatalf("resp = %+v, want task run-1 completed", resp)
+	}
+	if resp.DeliverableText != "I did the thing." || resp.DeliverableSeq != 3 {
+		t.Fatalf("deliverable = %q@%d, want the deliverable message at seq 3", resp.DeliverableText, resp.DeliverableSeq)
+	}
+	if !engine.streamed {
+		t.Fatal("a terminal task must have its journal replayed for the deliverable scan")
+	}
+}
+
+// TestServeTaskState_UnknownTask (ISI-8036): an id the engine never served is
+// a 404 with the reason in the body — the operator-side collector treats it as
+// "nothing to recover", never as a decode error.
+func TestServeTaskState_UnknownTask(t *testing.T) {
+	engine := &fakeTaskStateEngine{statErr: errors.New("shim: GetStatus: unknown task \"run-9\"")}
+	rec := httptest.NewRecorder()
+	serveTaskState(rec, httptest.NewRequest(http.MethodGet, "/task/state?taskid=run-9", nil), engine)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "unknown task") {
+		t.Fatalf("body = %q, want the engine error carried", body)
+	}
+}
+
+// TestServeTaskState_NonTerminalSkipsScan (ISI-8036): a still-live task
+// answers state only — the journal scan (and any live tailing) is the
+// Submit/re-attach path's business, never this read's.
+func TestServeTaskState_NonTerminalSkipsScan(t *testing.T) {
+	engine := &fakeTaskStateEngine{status: a2a.Status{State: a2a.TaskWorking}}
+	rec := httptest.NewRecorder()
+	serveTaskState(rec, httptest.NewRequest(http.MethodGet, "/task/state?taskid=run-1", nil), engine)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var resp taskStateResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.State != string(a2a.TaskWorking) || resp.DeliverableText != "" {
+		t.Fatalf("resp = %+v, want working state with no deliverable", resp)
+	}
+	if engine.streamed {
+		t.Fatal("a live task's journal must NOT be scanned by the state read")
+	}
+}
+
+// TestHandleTaskState_RequiresTaskID: the read refuses an id-less probe.
+func TestHandleTaskState_RequiresTaskID(t *testing.T) {
+	rec := httptest.NewRecorder()
+	(&supervisor{}).handleTaskState(rec, httptest.NewRequest(http.MethodGet, "/task/state", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
+// TestHandleTaskState_NoEngineServed: a supervisor that never accepted a task
+// (engine never built — e.g. an unbound warm pod) answers 404, not 500, and
+// never triggers a runtime construction just to answer a state read.
+func TestHandleTaskState_NoEngineServed(t *testing.T) {
+	sup := &supervisor{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /task/state", sup.handleTaskState)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/task/state?taskid=run-1", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "no task served") {
+		t.Fatalf("body = %q, want the no-task reason", body)
+	}
+	if sup.engine != nil || sup.engineErr != nil {
+		t.Fatal("a state read must never trigger a runtime engine build")
 	}
 }

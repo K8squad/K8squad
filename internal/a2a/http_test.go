@@ -173,3 +173,62 @@ func TestHTTPTransportHeaderFuncSeam(t *testing.T) {
 		t.Errorf("traceparent = %q without HeaderFunc, want empty", v)
 	}
 }
+
+// TestTaskStateURL (ISI-8036): the read-only state endpoint is derived from the
+// supervisor task endpoint (…/task → …/task/state), and a non-task endpoint is
+// rejected loudly rather than silently probed.
+func TestTaskStateURL(t *testing.T) {
+	u, err := taskStateURL("http://10.1.2.3:8080/task")
+	if err != nil {
+		t.Fatalf("taskStateURL: %v", err)
+	}
+	if u != "http://10.1.2.3:8080/task/state" {
+		t.Fatalf("state URL = %q", u)
+	}
+	if _, err := taskStateURL("http://10.1.2.3:8080/gateway"); err == nil {
+		t.Fatal("a non-/task endpoint must be rejected")
+	}
+}
+
+// TestHTTPTransportFetchTaskState (ISI-8036): the read-only GET /task/state
+// decodes the supervisor's task-state snapshot — the crash-recovery collection
+// surface for the agent's final message.
+func TestHTTPTransportFetchTaskState(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/task/state" || r.Method != http.MethodGet {
+			http.Error(w, "nope", http.StatusNotFound)
+			return
+		}
+		if r.URL.Query().Get("taskid") == "" {
+			http.Error(w, "taskid required", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{\"taskId\":\"run-1\",\"state\":\"completed\",\"deliverableText\":\"I did the thing.\",\"deliverableSeq\":7}"))
+	}))
+	defer srv.Close()
+
+	tr := &HTTPTransport{}
+	st, err := tr.FetchTaskState(context.Background(), srv.URL+"/task", "run-1")
+	if err != nil {
+		t.Fatalf("FetchTaskState: %v", err)
+	}
+	if st.TaskID != "run-1" || st.State != "completed" || st.DeliverableText != "I did the thing." || st.DeliverableSeq != 7 {
+		t.Fatalf("state = %+v, want the decoded snapshot", st)
+	}
+}
+
+// TestHTTPTransportFetchTaskStateNon200 (ISI-8036): an unknown-task / no-task
+// 404 is a loud error — the caller settles as before instead of mistaking an
+// error page for an empty state.
+func TestHTTPTransportFetchTaskStateNon200(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unknown task: no task served", http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	tr := &HTTPTransport{}
+	if _, err := tr.FetchTaskState(context.Background(), srv.URL+"/task", "run-1"); err == nil {
+		t.Fatal("expected error on 404")
+	}
+}

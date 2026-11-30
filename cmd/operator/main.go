@@ -1544,6 +1544,18 @@ func main() {
 					Runs: mgr.GetAPIReader(),
 					Pods: &rundrive.LiveRuns{Reader: mgr.GetAPIReader()},
 				}
+				// ISI-8036 (ADR-0020 gap, surfaced by ISI-8024): recover/replay
+				// the agent's own final message on the crash->follow_error
+				// settle paths. Read-only supervisor state fetch over the same
+				// sandbox pod resolution dispatch uses — no Builder, so no BYO
+				// EndpointGate or AgentGate re-acquisition (ISI-7543) — and the
+				// sanctioned coord.AppendSummary replay the live mirror writes.
+				finalMessage := rundrive.NewFinalMessageRecoverer(rundrive.OperatorDispatchConfig{
+					DB:     db,
+					Client: mgr.GetClient(),
+				})
+				finalMessage.Log = func(f string, a ...any) { ctrl.Log.Info(fmt.Sprintf(f, a...)) }
+				reattach.FinalMessage = finalMessage
 				if settler != nil {
 					reattach.Settler = settler
 				}
