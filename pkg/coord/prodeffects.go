@@ -138,14 +138,15 @@ type SandboxRefObserver interface {
 // sticky error — a fresh ProdEffects reconstructs nothing, so it is safe to discard
 // and rebuild on every reconcile pass (the durable markers carry the idempotency).
 type ProdEffects struct {
-	upwardManager string       // WS-B (ISI-7956): manager agent for the terminal upward hand-off; "" = spine off
-	processPlan   *ProcessPlan // WS-C (ISI-7957): the settling manager's process plan; nil = engine off
-	db            *sql.DB
-	ctx           context.Context
-	workItemID    string // uuid — the item every effect row belongs to
-	runID         string // uuid — the deterministic run key (sandbox_bind / a2a_dispatch / artifact / audit)
-	principal     string // who is driving (§6.5 provenance on every marker/audit row)
-	initiatedBy   string // §12.4 control-plane stamp (may be empty → NULL)
+	upwardManager    string // WS-B (ISI-7956): manager agent for the terminal upward hand-off; "" = spine off
+	humanTermination bool
+	processPlan      *ProcessPlan // WS-C (ISI-7957): the settling manager's process plan; nil = engine off
+	db               *sql.DB
+	ctx              context.Context
+	workItemID       string // uuid — the item every effect row belongs to
+	runID            string // uuid — the deterministic run key (sandbox_bind / a2a_dispatch / artifact / audit)
+	principal        string // who is driving (§6.5 provenance on every marker/audit row)
+	initiatedBy      string // §12.4 control-plane stamp (may be empty → NULL)
 
 	binder      SandboxBinder       // physical warm-pool bind; nil = ledger-only
 	dispatcher  TaskDispatcher      // physical A2A shim submit; nil = ledger-only
@@ -618,6 +619,18 @@ func (e *ProdEffects) Terminal(s reconcile.Step) {
 	if !advanced {
 		if err := PushUpwardHandoff(e.ctx, tx, e.workItemID, e.runID, e.principal, string(s), e.upwardManager); err != nil {
 			e.fail(fmt.Errorf("coord.ProdEffects.Terminal: upward handoff: %w", err))
+			return
+		}
+	}
+
+	// WS-E (ISI-7958, ISI-7946 plan rev 3): the human termination. When the
+	// upward push resolved NO manager (the settling agent is the team root —
+	// the CEO — or the resolution failed closed), the chain terminates at the
+	// HUMAN: the outcome is surfaced as a board artifact (digest-batched for
+	// done/ticket/pr, a dedicated card for decisions) and the chain waits.
+	if !advanced && e.upwardManager == "" && e.humanTermination {
+		if err := TerminateAtHuman(e.ctx, tx, e.workItemID, e.runID, e.principal, string(s)); err != nil {
+			e.fail(fmt.Errorf("coord.ProdEffects.Terminal: human termination: %w", err))
 			return
 		}
 	}
