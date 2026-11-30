@@ -18,6 +18,7 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"github.com/K8squad/K8squad/pkg/telemetry"
 )
@@ -167,6 +168,30 @@ func TestStampSandboxProxyEnv(t *testing.T) {
 		vars, proxied := stampSandboxProxyEnv(envFrom(map[string]string{"KSQUAD_SANDBOX_HTTP_PROXY": "http://proxy:8888"}))
 		if !proxied || len(vars) != 1 {
 			t.Fatalf("want 1 var + proxied, got vars=%v proxied=%v", vars, proxied)
+		}
+	})
+}
+
+func TestLeaderElectionTiming(t *testing.T) {
+	t.Run("defaults ride out transient renewal timeouts", func(t *testing.T) {
+		lease, renew, retry, err := leaderElectionTiming(45, 30, 5)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if lease != 45*time.Second || renew != 30*time.Second || retry != 5*time.Second {
+			t.Fatalf("want 45s/30s/5s, got %s/%s/%s", lease, renew, retry)
+		}
+	})
+
+	t.Run("lease shorter than renew plus two retries is rejected", func(t *testing.T) {
+		if _, _, _, err := leaderElectionTiming(30, 30, 5); err == nil {
+			t.Fatal("want invariant violation error, got nil")
+		}
+	})
+
+	t.Run("non-positive values are rejected", func(t *testing.T) {
+		if _, _, _, err := leaderElectionTiming(0, 30, 5); err == nil {
+			t.Fatal("want error, got nil")
 		}
 	})
 }

@@ -417,10 +417,23 @@ func meshIngressProbe(getenv func(string) string) func(context.Context) bool {
 func main() {
 	var metricsAddr, probeAddr, coordDSN string
 	var enableLeaderElection bool
+	var leaseSeconds, renewSeconds, retrySeconds int
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Address the health/readiness probes bind to.")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", true,
 		"Enable leader election for controller manager. Ensures a single active reconciler (AC4).")
+	// ISI-8035: leader-election timing must ride out transient kube-apiserver
+	// lease-renewal timeouts (on 2026-11-30 the k8squad-test operator lost
+	// leadership twice under the client-go 15s/10s/2s defaults and the exit
+	// killed active run-follow goroutines mid-run). A longer lease, renew
+	// deadline and retry cadence buys the renewer enough attempts that an
+	// apiserver blip lapses nothing; values stay flag-tunable per cluster.
+	flag.IntVar(&leaseSeconds, "leader-elect-lease-seconds", 45,
+		"Leader election LeaseDuration in seconds (must exceed renew deadline + 2x retry).")
+	flag.IntVar(&renewSeconds, "leader-elect-renew-seconds", 30,
+		"Leader election RenewDeadline in seconds; tolerated apiserver outage window before leadership lapses.")
+	flag.IntVar(&retrySeconds, "leader-elect-retry-seconds", 5,
+		"Leader election RetryPeriod in seconds between lease renewal attempts.")
 	flag.StringVar(&coordDSN, "coord-dsn", os.Getenv("DATABASE_URL"),
 		"Coordination Postgres DSN (defaults to $DATABASE_URL). When empty, the Run reconciler is not registered.")
 	opts := zap.Options{Development: false}
@@ -436,6 +449,16 @@ func main() {
 	// One rest.Config drives both the one-shot OTelConfig read below and the
 	// manager, so they agree on the cluster/credentials.
 	cfg := ctrl.GetConfigOrDie()
+	// ISI-8035: client-go default QPS=5/Burst=10 starves lease renewals when
+	// reconciler bursts queue on the same rest.Config, surfacing as
+	// lease-renewal timeouts against a reachable apiserver. Raise the shared
+	// budget; explicit embedder limits win.
+	if cfg.QPS <= 0 {
+		cfg.QPS = 40
+	}
+	if cfg.Burst <= 0 {
+		cfg.Burst = 80
+	}
 
 	// Install the OpenTelemetry spine (ISI-2915/ISI-3103): W3C propagation, a
 	// TracerProvider so every Run drive pass is one span, and the otelslog bridge
@@ -486,12 +509,22 @@ func main() {
 		}
 	}()
 
+	leaseDuration, renewDeadline, retryPeriod, err := leaderElectionTiming(leaseSeconds, renewSeconds, retrySeconds)
+	if err != nil {
+		ctrl.Log.Error(err, "invalid leader-election timing flags")
+		os.Exit(1)
+	}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
 		LeaderElectionID:       leaderElectionID,
+		// ISI-8035: explicit lease timing (see flags above) instead of the
+		// 15s/10s/2s client-go defaults.
+		LeaseDuration: &leaseDuration,
+		RenewDeadline: &renewDeadline,
+		RetryPeriod:   &retryPeriod,
 	})
 	if err != nil {
 		ctrl.Log.Error(err, "unable to start manager")
@@ -2137,9 +2170,16 @@ func main() {
 	}
 
 	ctrl.Log.Info("starting ksquad-operator", "leaderElection", enableLeaderElection, "controllers", []string{"team", "run", "run-drive", "reposync", "credential", "mcpserver-discovery", "workspace", "project-pvc", "networkpolicy"})
-	if err := mgr.Start(ctx); err != nil {
-		ctrl.Log.Error(err, "manager exited with error")
-		os.Exit(1)
+	startErr := mgr.Start(ctx)
+	if startErr != nil {
+		// ISI-8035: a transient kube-apiserver lease-renewal timeout can lose
+		// leadership and return an error here. The old path exited immediately,
+		// killing active run-follow goroutines mid-run and dropping the agent
+		// final message (ISI-8021/ISI-8024). Drain the in-flight follows FIRST
+		// so every lap settles durably, then exit: the restart re-elects and
+		// the follow gate picks up from settlement markers — graceful handoff
+		// instead of a crash.
+		ctrl.Log.Error(startErr, "manager exited with error; draining in-flight A2A follows before exit (graceful handoff, ISI-8035)")
 	}
 	// Drain in-flight A2A follows so a Run's SSE stream is fully flushed to
 	// the run-event sink + telemetry mapper before the process exits (the
@@ -2147,6 +2187,27 @@ func main() {
 	if a2aDispatcher != nil {
 		a2aDispatcher.Wait()
 	}
+	if startErr != nil {
+		os.Exit(1)
+	}
+}
+
+// leaderElectionTiming validates the leader-election timing flags and
+// returns the controller-runtime lease durations (ISI-8035). Invariant: the
+// lease must outlive the renew deadline plus two retry periods (renew
+// attempts + jitter + clock-skew margin), else a single failed renewal
+// lapses leadership and the manager exits.
+func leaderElectionTiming(leaseSeconds, renewSeconds, retrySeconds int) (time.Duration, time.Duration, time.Duration, error) {
+	lease := time.Duration(leaseSeconds) * time.Second
+	renew := time.Duration(renewSeconds) * time.Second
+	retry := time.Duration(retrySeconds) * time.Second
+	if leaseSeconds <= 0 || renewSeconds <= 0 || retrySeconds <= 0 {
+		return 0, 0, 0, fmt.Errorf("leader-election seconds must be positive: lease=%d renew=%d retry=%d", leaseSeconds, renewSeconds, retrySeconds)
+	}
+	if lease <= renew+2*retry {
+		return 0, 0, 0, fmt.Errorf("lease duration %s must exceed renew deadline %s + 2x retry %s (jitter + clock-skew margin)", lease, renew, retry)
+	}
+	return lease, renew, retry, nil
 }
 
 // shimLogWriter routes the shim subprocess's diagnostic stream (the
