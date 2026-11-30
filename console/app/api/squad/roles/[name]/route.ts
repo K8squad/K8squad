@@ -8,10 +8,10 @@
 // ?team={teamUid} to select the squad namespace (the same act-as-team selector ISI-3955
 // reuses for writes). A miss/foreign name is existence-hiding (404, never 403). This route
 // forwards the caller's session identity + the ?team= selector and surfaces the response
-// VERBATIM. No mutating verb is routed here → POST/PUT/PATCH/DELETE = 405.
+// VERBATIM. PUT is routed (slice C Save gate, ISI-8037); POST/PATCH/DELETE = 405.
 
 import type { NextRequest } from "next/server";
-import { proxyJson } from "@/lib/bff";
+import { proxyJson, proxyJsonWrite } from "@/lib/bff";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -25,4 +25,20 @@ export async function GET(
   const team = req.nextUrl.searchParams.get("team");
   const qs = team ? `?team=${encodeURIComponent(team)}` : "";
   return proxyJson(req, `/api/squad/roles/${name}${qs}`);
+}
+
+
+// PUT (ISI-8027 slice C / ISI-8037): the team-builder Save gate submits
+// Role spec merges (reportsTo + process[]) through this BFF write seam —
+// the same authoring wire the GET above hydrates — via proxyJsonWrite.
+// The apiserver + its ISI-7946 mutating webhook validate server-side; the
+// console gate exists to prevent the invalid round-trip, not to replace it.
+export async function PUT(
+  req: NextRequest,
+  { params }: { params: Promise<{ name: string }> },
+): Promise<Response> {
+  const name = encodeURIComponent((await params).name);
+  const team = req.nextUrl.searchParams.get("team");
+  const qs = team ? "?team=" + encodeURIComponent(team) : "";
+  return proxyJsonWrite(req, "/api/squad/roles/" + name + qs, "PUT");
 }

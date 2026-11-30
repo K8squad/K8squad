@@ -35,6 +35,9 @@ import { RosterError, RosterLoading } from "@/components/agents/roster/StateView
 import { loadRoster } from "@/lib/agents/roster";
 import { HierarchyView } from "./HierarchyView";
 import { ProcessesView } from "./ProcessesView";
+import { SaveGate, type SaveGateFixTab } from "./SaveGate";
+import { TemplatesView } from "./TemplatesView";
+import { saveTeamBuilderRoles } from "@/lib/team-builder/bff";
 import {
   mapRosterToTeamBuilder,
   type TeamBuilderProjection,
@@ -64,6 +67,8 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
   const [projection, setProjection] = useState<TeamBuilderProjection | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "error" | "ok">("loading");
   const [nonce, setNonce] = useState(0);
+  const [saveGateOpen, setSaveGateOpen] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "error">("idle");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -111,6 +116,35 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
     );
   };
 
+  /** Slice C (ISI-8037): submit the projection through the squad BFF merge-PUT. */
+  const onSaveTeam = async () => {
+    if (projection == null) return;
+    setSaveState("saving");
+    try {
+      await saveTeamBuilderRoles(projection.roles, team);
+      setSaveState("idle");
+      setSaveGateOpen(false);
+      setNonce((n) => n + 1); // re-read the roster after the merge lands
+    } catch (e: unknown) {
+      setSaveState("error");
+      console.error("team builder save failed", e);
+    }
+  };
+
+  /** Jump from a gate violation to the offending node (tab switch + focus). */
+  const onFixFromGate = (roleId: string, tab: SaveGateFixTab) => {
+    setSaveGateOpen(false);
+    setActiveTab(tab);
+    // Focus the offending node once the target panel has rendered.
+    window.setTimeout(() => {
+      const node =
+        document.getElementById("team-builder-role-" + roleId) ??
+        document.querySelector<HTMLElement>("[data-role-id=" + JSON.stringify(roleId) + "]");
+      node?.scrollIntoView({ block: "center" });
+      node?.focus();
+    }, 0);
+  };
+
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const current = TAB_ORDER.indexOf(activeTab);
     let next: number | null = null;
@@ -153,6 +187,17 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
         })}
       </div>
 
+      {loadState === "ok" && projection != null && (
+        <div className="team-builder__savebar">
+          <button type="button" className="team-builder__save" onClick={() => setSaveGateOpen(true)}>
+            <span aria-hidden="true">💾</span> Save team…
+          </button>
+          {saveState === "saving" && <span role="status">Saving…</span>}
+          {saveState === "error" && (
+            <span role="alert">Save failed — the server rejected the team; fix the rules and retry.</span>
+          )}
+        </div>
+      )}
       <div
         role="tabpanel"
         id={"team-builder-panel-" + activeTab}
@@ -180,15 +225,33 @@ export function TeamBuilderShell({ team, initialTab = "hierarchy" }: TeamBuilder
           ) : (
             <ProcessesView roles={projection.roles} onSetProcess={onSetProcess} />
           ))}
-        {activeTab === "templates" && (
-          <TeamBuilderSlicePlaceholder
-            title="Templates"
-            slice="slice C"
-            description="Team templates and the Save gate (unparented tray roles block Save) land after the Processes editor, on this same engine and branch."
-          />
-        )}
+        {activeTab === "templates" &&
+          (loadState === "error" ? (
+            <RosterError onRetry={() => setNonce((n) => n + 1)} />
+          ) : projection == null ? (
+            <RosterLoading />
+          ) : (
+            <TemplatesView
+              roles={projection.roles}
+              onApplyTemplate={(templateRoles) =>
+                setProjection((p) =>
+                  p
+                    ? { ...p, roles: templateRoles, agentNamesByRole: {}, skillsByRole: {} }
+                    : p,
+                )
+              }
+            />
+          ))}
         {activeTab === "agents" && <AgentsTeamWorkspace team={team} />}
       </div>
+      {saveGateOpen && projection != null && (
+        <SaveGate
+          roles={projection.roles}
+          onClose={() => setSaveGateOpen(false)}
+          onSave={onSaveTeam}
+          onFix={onFixFromGate}
+        />
+      )}
     </div>
   );
 }

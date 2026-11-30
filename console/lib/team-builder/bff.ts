@@ -91,3 +91,45 @@ export function mapRosterToTeamBuilder(
 
   return { roles: mapped, agentNamesByRole, skillsByRole };
 }
+
+
+/**
+ * Save seam (ISI-8027 slice C / ISI-8037): the projection Roles submit
+ * through the console BFF merge-PUT (PUT /api/squad/roles/{name} proxied
+ * with proxyJsonWrite) so the ISI-7946 server-side webhook can validate
+ * them. The SaveGate blocks the invalid round-trip client-side; the
+ * server enforces regardless.
+ */
+export interface RoleSpecMerge {
+  /** Backend roleRef (role name) the merge targets. */
+  ref: string;
+  reportsTo: string | null;
+  process: Array<{ stage: string; roleRef: string }>;
+}
+
+/** Pure inverse of the projection: per-role spec merge payloads. */
+export function toRoleSpecMerges(roles: TeamBuilderRole[]): RoleSpecMerge[] {
+  return roles.map((role) => ({
+    ref: role.ref ?? role.slug,
+    reportsTo: role.reportsTo ?? null,
+    process: (role.process ?? []).map((step) => ({ stage: step.stage, roleRef: step.roleRef })),
+  }));
+}
+
+/** Submit every role spec merge through the console BFF (merge-PUT). */
+export async function saveTeamBuilderRoles(
+  roles: TeamBuilderRole[],
+  team?: string,
+): Promise<void> {
+  for (const merge of toRoleSpecMerges(roles)) {
+    const qs = team ? "?team=" + encodeURIComponent(team) : "";
+    const res = await fetch("/api/squad/roles/" + encodeURIComponent(merge.ref) + qs, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ spec: { reportsTo: merge.reportsTo, process: merge.process } }),
+    });
+    if (!res.ok) {
+      throw new Error("Role merge-PUT failed for " + merge.ref + ": HTTP " + String(res.status));
+    }
+  }
+}

@@ -99,7 +99,9 @@ describe("TeamBuilderShell", () => {
     expect(screen.getByRole("button", { name: "+ Add stage" })).toBeDefined();
 
     fireEvent.click(screen.getByRole("tab", { name: "Templates" }));
-    expect(screen.getByText("Templates — coming with slice C")).toBeDefined();
+    expect(screen.getByText("Team templates")).toBeDefined();
+    expect(screen.getByText("BMAD Full Squad")).toBeDefined();
+    expect(screen.getAllByRole("button", { name: "Apply template" })).toHaveLength(4);
   });
 
   it("navigates the tablist with arrow keys", () => {
