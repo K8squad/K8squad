@@ -120,11 +120,17 @@ export function mapRosterToTeamBuilder(
 }
 
 /**
- * Save seam (ISI-8027 slice C / ISI-8037): the projection Roles submit
- * through the console BFF merge-PUT (PUT /api/squad/roles/{name} proxied
- * with proxyJsonWrite) so the ISI-7946 server-side webhook can validate
- * them. The SaveGate blocks the invalid round-trip client-side; the
- * server enforces regardless.
+ * Save seam (ISI-8027 slice C / ISI-8037, retargeted ISI-8083): the
+ * projection Roles submit through the COMPOSE write BFF - PUT
+ * /api/compose/roles/{name}, proxied with proxyJsonWrite onto the
+ * apiserver's field-scoped merge-PUT /api/roles/{name} (ISI-5359) -
+ * never the /api/squad/* read namespace (/api/squad/roles/{name} is
+ * GET-only there: a PUT 405s, the ISI-8083 save bug). The merge body is
+ * FLAT wire fields the Role compose seam maps onto spec; reportsTo null
+ * clears the edge (root), process null clears the pipeline, and every
+ * unsent field carries through from the live Role. The ISI-7946
+ * server-side webhook validates the result; the SaveGate blocks the
+ * invalid round-trip client-side; the server enforces regardless.
  */
 export interface RoleSpecMerge {
   /** Backend roleRef (role name) the merge targets. */
@@ -176,12 +182,23 @@ export async function saveTeamBuilderRoles(
   for (const merge of toRoleSpecMerges(roles)) {
     const qs = team ? "?team=" + encodeURIComponent(team) : "";
     const res = await fetch(
-      "/api/squad/roles/" + encodeURIComponent(merge.ref) + qs,
+      "/api/compose/roles/" + encodeURIComponent(merge.ref) + qs,
       {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          spec: { reportsTo: merge.reportsTo, process: merge.process },
+          // Flat field-scoped merge body (ISI-5359) - the compose Role
+          // seam maps these onto Role.spec. Never a {spec:{...}} wrapper:
+          // the apiserver's strict decode rejects unknown fields (ISI-5358).
+          // reportsTo/process null clears the field; unsent fields carry
+          // through from the live Role.
+          reportsTo: merge.reportsTo ? { name: merge.reportsTo } : null,
+          process: merge.process.length
+            ? merge.process.map((step) => ({
+                stage: step.stage,
+                roleRef: { name: step.roleRef },
+              }))
+            : null,
         }),
       },
     );

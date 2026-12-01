@@ -155,6 +155,8 @@ export function TeamBuilderShell({
     "idle",
   );
   /** Parsed server rejection for the failed Save (ISI-8075). */
+  /** HTTP status of the last save rejection - drives the honest non-admission banner arm (ISI-8083). */
+  const [saveHttpStatus, setSaveHttpStatus] = useState<number | null>(null);
   const [saveRejection, setSaveRejection] = useState<SaveRejection | null>(
     null,
   );
@@ -312,11 +314,12 @@ export function TeamBuilderShell({
     );
   };
 
-  /** Slice C (ISI-8037): submit the projection through the squad BFF merge-PUT. */
+  /** Slice C (ISI-8037): submit the projection through the compose write BFF merge-PUT (ISI-8083). */
   const onSaveTeam = async () => {
     if (projection == null) return;
     setSaveState("saving");
     setSaveRejection(null);
+    setSaveHttpStatus(null);
     try {
       await saveTeamBuilderRoles(projection.roles, effectiveTeam);
       setSaveState("idle");
@@ -328,6 +331,7 @@ export function TeamBuilderShell({
       // ISI-8075: parse the server's own rejection (the webhook's
       // field.ErrorList, including the server-only rules the client gate
       // cannot see) into the guided banner below.
+      setSaveHttpStatus(e instanceof TeamBuilderSaveError ? e.status : null);
       const detail =
         e instanceof TeamBuilderSaveError
           ? e.detail
@@ -600,10 +604,23 @@ export function TeamBuilderShell({
           aria-label="Save rejected by the server"
         >
           <p className="team-builder__save-failure-head">
-            <span aria-hidden="true">⚠</span> Save rejected — the server
-            enforced {saveRejection.rows.length} rule
-            {saveRejection.rows.length === 1 ? "" : "s"} the pre-flight gate
-            cannot see:
+            {saveRejection.matched ? (
+              <>
+                <span aria-hidden="true">⚠</span> Save rejected — the server
+                enforced {saveRejection.rows.length} rule
+                {saveRejection.rows.length === 1 ? "" : "s"} the pre-flight
+                gate cannot see:
+              </>
+            ) : (
+              // ISI-8019 gap #1 (ISI-8083): a non-admission HTTP status
+              // (405/500/…) parses to no field.ErrorList - show the real
+              // status instead of the misleading "enforced 1 rule" copy.
+              <>
+                <span aria-hidden="true">⚠</span> Save rejected — HTTP{" "}
+                {saveHttpStatus ?? "???"} from the server, no admission
+                details (the raw body is shown below):
+              </>
+            )}
           </p>
           <ul className="team-builder__save-failure-rows">
             {saveRejection.rows.map((row, index) => {

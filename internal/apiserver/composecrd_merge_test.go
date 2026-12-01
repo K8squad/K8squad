@@ -343,3 +343,77 @@ func keys(m map[string]json.RawMessage) []string {
 	}
 	return out
 }
+
+// ISI-8083: the Team Builder's org-chart merge - reportsTo + process ONLY,
+// no promptRef in the body - must 200, set both spec fields, keep every
+// unsent field, and a later reportsTo null must clear the edge (root)
+// without touching the unsent process pipeline.
+func TestComposeEditRoleOrgChartMergePut(t *testing.T) {
+	svc, _ := newComposeFixture(t, grant("bob", "widget", auth.ProjectRoleContributor))
+
+	for _, seed := range []roleRequest{
+		{Project: "widget", Name: "ceo", PromptRef: objectRefWire{Name: "ceo-prompt"}},
+		{Project: "widget", Name: "engineer", PromptRef: objectRefWire{Name: "engineer-prompt"},
+			Model: "claude-opus-4-8", RuntimeClassHint: "kata"},
+	} {
+		if w := do(svc.handleRole(true), http.MethodPost, "/api/roles",
+			caller("bob", teamUID, false), seed, nil); w.Code != http.StatusCreated {
+			t.Fatalf("seed role create %s failed: %d %s", seed.Name, w.Code, w.Body.String())
+		}
+	}
+
+	// The Team Builder save body: reportsTo + process, nothing else.
+	partial := map[string]any{
+		"project":   "widget",
+		"reportsTo": map[string]any{"name": "ceo"},
+		"process": []map[string]any{
+			{"stage": "code", "roleRef": map[string]any{"name": "engineer"}},
+			{"stage": "review", "roleRef": map[string]any{"name": "reviewer"}},
+		},
+	}
+	w := do(svc.handleRole(false), http.MethodPut, "/api/roles/engineer",
+		caller("bob", teamUID, false), partial, map[string]string{"name": "engineer"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("org-chart merge want 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var got ksquadv1.Role
+	if err := svc.applier.Get(context.Background(), client.ObjectKey{Namespace: teamNS, Name: "engineer"}, &got); err != nil {
+		t.Fatalf("get role after org-chart merge: %v", err)
+	}
+	if got.Spec.ReportsTo == nil || got.Spec.ReportsTo.Name != "ceo" {
+		t.Fatalf("reportsTo must be set, got %+v", got.Spec.ReportsTo)
+	}
+	if len(got.Spec.Process) != 2 || got.Spec.Process[0].Stage != "code" ||
+		got.Spec.Process[1].RoleRef.Name != "reviewer" {
+		t.Fatalf("process must be set in order, got %+v", got.Spec.Process)
+	}
+	if got.Spec.PromptRef.Name != "engineer-prompt" {
+		t.Errorf("unsent field promptRef wiped: %q", got.Spec.PromptRef.Name)
+	}
+	if got.Spec.Model != "claude-opus-4-8" || got.Spec.RuntimeClassHint != "kata" {
+		t.Errorf("unsent fields model/runtimeClassHint wiped: %q/%q", got.Spec.Model, got.Spec.RuntimeClassHint)
+	}
+
+	// reportsTo null clears the edge (the root role reports to nobody) and
+	// leaves every other unsent field - including process - untouched.
+	w = do(svc.handleRole(false), http.MethodPut, "/api/roles/engineer",
+		caller("bob", teamUID, false),
+		map[string]any{"project": "widget", "reportsTo": nil},
+		map[string]string{"name": "engineer"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("reportsTo null clear want 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if err := svc.applier.Get(context.Background(), client.ObjectKey{Namespace: teamNS, Name: "engineer"}, &got); err != nil {
+		t.Fatalf("get role after null clear: %v", err)
+	}
+	if got.Spec.ReportsTo != nil {
+		t.Errorf("reportsTo must be cleared by null, got %+v", got.Spec.ReportsTo)
+	}
+	if len(got.Spec.Process) != 2 {
+		t.Errorf("unsent field process wiped by the null clear: %+v", got.Spec.Process)
+	}
+	if got.Spec.PromptRef.Name != "engineer-prompt" {
+		t.Errorf("unsent field promptRef wiped by the null clear: %q", got.Spec.PromptRef.Name)
+	}
+}
