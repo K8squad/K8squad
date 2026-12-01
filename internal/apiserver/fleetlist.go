@@ -322,12 +322,36 @@ type RoleListEntry struct {
 	Prompt           string   `json:"prompt,omitempty"`
 	DefaultSkills    []string `json:"defaultSkills"`
 	RuntimeClassHint string   `json:"runtimeClassHint,omitempty"`
+	// Spec carries the ISI-7946 org-chart projection when the Role has
+	// hierarchy data (ISI-8083 save round-trip): reportsTo + process, refs
+	// resolved to Role names.
+	Spec *RoleListSpec `json:"spec,omitempty"`
 }
 
 // FleetRoleList is the GET /api/squad/roles payload.
 type FleetRoleList struct {
 	Roles []RoleListEntry `json:"roles"`
 	Fleet bool            `json:"fleet,omitempty"`
+}
+
+// RoleListSpec carries the ISI-7946 org-chart projection on the fleet Role
+// list (the ISI-8083 save round-trip): the reporting edge and the manager's
+// ordered process pipeline, refs resolved to Role NAMES. Stored refs may be
+// names (the compose merge-PUT writes them) or UIDs (the original ISI-7946
+// seeding) — both resolve against the listed roles so the console Team
+// Builder can rebuild the hierarchy from this list alone.
+type RoleListSpec struct {
+	// ReportsTo is the manager Role's name; null = the root.
+	ReportsTo *string `json:"reportsTo"`
+	// Process is the manager's ordered stage pipeline (omitted when none).
+	Process []RoleListProcessStage `json:"process,omitempty"`
+}
+
+// RoleListProcessStage is one stage of the projected pipeline.
+type RoleListProcessStage struct {
+	Stage string `json:"stage"`
+	// RoleRef is the executing Role's name (UID refs resolved).
+	RoleRef string `json:"roleRef"`
 }
 
 // FleetListReader projects the fleet-aware Teams/Agents/Skills/Roles lists. Every
@@ -703,16 +727,46 @@ func (r *ClientFleetListReader) Roles(ctx context.Context, teamUID string, admin
 		return FleetRoleList{}, err
 	}
 	out := FleetRoleList{Roles: []RoleListEntry{}, Fleet: admin}
+	// Refs resolve co-namespaced (a Role and its manager live in the same
+	// squad namespace, §12.1): index every listed Role by UID so a UID-stored
+	// edge (the ISI-7946 seeding shape) resolves to its Role name while a
+	// name-stored edge (the compose merge-PUT shape) passes through.
+	uidToName := make(map[string]string, len(roles.Items))
 	for i := range roles.Items {
 		ro := &roles.Items[i]
-		out.Roles = append(out.Roles, RoleListEntry{
+		uidToName[ro.Namespace+"/"+string(ro.UID)] = ro.Name
+	}
+	resolveRef := func(ns, ref string) string {
+		if name, ok := uidToName[ns+"/"+ref]; ok {
+			return name
+		}
+		return ref
+	}
+	for i := range roles.Items {
+		ro := &roles.Items[i]
+		entry := RoleListEntry{
 			Name:             ro.Name,
 			Namespace:        ro.Namespace,
 			UID:              string(ro.UID),
 			Prompt:           ro.Spec.PromptRef.Name,
 			DefaultSkills:    objectRefNames(ro.Spec.DefaultSkills),
 			RuntimeClassHint: ro.Spec.RuntimeClassHint,
-		})
+		}
+		if ro.Spec.ReportsTo != nil || len(ro.Spec.Process) > 0 {
+			spec := &RoleListSpec{}
+			if ref := ro.Spec.ReportsTo; ref != nil && ref.Name != "" {
+				name := resolveRef(ro.Namespace, ref.Name)
+				spec.ReportsTo = &name
+			}
+			for _, st := range ro.Spec.Process {
+				spec.Process = append(spec.Process, RoleListProcessStage{
+					Stage:   st.Stage,
+					RoleRef: resolveRef(ro.Namespace, st.RoleRef.Name),
+				})
+			}
+			entry.Spec = spec
+		}
+		out.Roles = append(out.Roles, entry)
 	}
 	sortByNamespaceName(out.Roles, func(e RoleListEntry) (string, string) { return e.Namespace, e.Name })
 	return out, nil
