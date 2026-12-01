@@ -88,7 +88,7 @@ describe("HierarchyView", () => {
           },
           { id: "vp", name: "VP", slug: "vp", reportsTo: "ceo" },
         ]}
-        agentNamesByRole={{ vp: "Ada" }}
+        agentsByRole={{ vp: [{ id: "a1", name: "Ada" }] }}
         skillsByRole={{ vp: ["k8s", "go"] }}
       />,
     );
@@ -99,5 +99,40 @@ describe("HierarchyView", () => {
     expect(
       screen.getByText("All 1 process stage(s) reference existing team roles."),
     ).toBeDefined();
+  });
+
+  it("renders each bound agent in its role's slot (ISI-8082, Rev 2.2 A)", () => {
+    render(
+      <HierarchyView
+        roles={validTeam}
+        agentsByRole={{
+          ceo: [{ id: "a1", name: "orchestrator-01" }],
+          vp: [
+            { id: "a2", name: "claude-dev-02" },
+            { id: "a3", name: "shadow-03" },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText("orchestrator-01")).toBeDefined();
+    expect(screen.getByText("claude-dev-02")).toBeDefined();
+    expect(screen.getByText("shadow-03")).toBeDefined();
+    // The projection note says what the chart is.
+    expect(
+      screen.getByText(/Live projection — each agent sits in its role/),
+    ).toBeDefined();
+  });
+
+  it("renders unfilled roles as ghost slots (the coverage view)", () => {
+    render(
+      <HierarchyView
+        roles={validTeam}
+        agentsByRole={{ vp: [{ id: "a1", name: "Ada" }] }}
+      />,
+    );
+    // CEO and IC are unfilled → ghost slots; VP is filled.
+    const ghosts = screen.getAllByText("⬚ no agent — ghost slot");
+    expect(ghosts).toHaveLength(2);
+    expect(screen.getByText("Ada")).toBeDefined();
   });
 });

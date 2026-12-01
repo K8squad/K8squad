@@ -11,10 +11,21 @@
 // construction. The indented spine is the narrow-width collapsed form of the
 // org chart; the top-down chart, drag-reparent and connectors are the next
 // increment.
+//
+// ISI-8082 (redlines ISI-8073 Rev 2.2 A): the chart is now a live PROJECTION
+// of the agent→role assignment dataset (agentsByRole). Each agent renders in
+// its role's slot — the org chart literally is "which of my agents holds
+// which role." A role with no bound agent renders as a GHOST SLOT (dashed,
+// amber "⬚ no agent — ghost slot") so the tree doubles as a coverage view.
+// The agent line is informational only — never a submit blocker.
 
 import { useMemo, useState } from "react";
 import { deriveTeamBuilderState } from "@/lib/team-builder";
-import type { TeamBuilderRole, TeamNode } from "@/lib/team-builder";
+import type {
+  AgentAssignment,
+  TeamBuilderRole,
+  TeamNode,
+} from "@/lib/team-builder";
 
 export interface HierarchyViewProps {
   /** Roles to render (engine shape — mapped from the squad BFF at the page). */
@@ -23,8 +34,12 @@ export interface HierarchyViewProps {
   onSetManager?: (roleId: string, managerId: string | null) => void;
   /** Add a role from the unparented tray (+ Add role). */
   onAddRole?: () => void;
-  /** Bound agent names by role id. */
-  agentNamesByRole?: Record<string, string>;
+  /**
+   * The agent→role assignment dataset (ISI-8082, Rev 2.2 A): engine role id →
+   * agents holding that role. Each agent renders in its role's slot; a role
+   * with no entry renders as a ghost slot.
+   */
+  agentsByRole?: Record<string, AgentAssignment[]>;
   /** Skill chips by role id. */
   skillsByRole?: Record<string, string[]>;
 }
@@ -37,9 +52,9 @@ interface NodeProps {
   props: HierarchyViewProps;
 }
 
-/** Avatar initial for the first bound agent name (chip face). */
-function agentAvatar(agentNames: string): string {
-  const first = agentNames.split(",")[0]?.trim();
+/** Avatar initial for a bound agent (slot face). */
+function agentAvatar(agentName: string): string {
+  const first = agentName.trim();
   return first ? first.slice(0, 1).toUpperCase() : "?";
 }
 
@@ -47,14 +62,15 @@ function RoleCard(p: NodeProps) {
   const role = p.node.role;
   const isCeo = p.state.ceo != null && p.state.ceo.id === role.id;
   const isRoot = !role.reportsTo;
-  const agent = p.props.agentNamesByRole?.[role.id];
+  const agents = p.props.agentsByRole?.[role.id] ?? [];
   const skills = p.props.skillsByRole?.[role.id] ?? [];
   const procCount = role.process?.length ?? 0;
   const menuOpen = p.openMenuFor === role.id;
   const candidates = p.state.roles.filter((r) => r.id !== role.id);
+  const ghost = agents.length === 0;
   return (
     <div
-      className="role-card"
+      className={"role-card" + (ghost ? " role-card--ghost" : "")}
       data-testid={"role-card-" + role.id}
       id={"team-builder-role-" + role.id}
       data-role-id={role.id}
@@ -88,29 +104,35 @@ function RoleCard(p: NodeProps) {
         </button>
       </div>
       {/*
-        ISI-8075 (redlines Rev 2): the agent binding is an avatar+name chip;
-        an unbound role shows the amber "No agent assigned" chip —
-        informational only, never a submit blocker.
+        ISI-8082 (redlines Rev 2.2 A): the live assignment projection. Each
+        bound agent sits IN its role's slot; an unfilled role is a ghost slot
+        (dashed, amber) — the coverage view. Informational only, never a
+        submit blocker.
       */}
-      {agent ? (
-        <div className="role-card__agent role-card__agent--filled">
-          <span className="role-card__agent-avatar" aria-hidden="true">
-            {agentAvatar(agent)}
-          </span>
-          <span className="role-card__agent-name">{agent}</span>
-        </div>
-      ) : (
-        <div
-          className="role-card__agent role-card__agent--empty"
-          role="note"
-          title="Informational only — this does not block Save"
-        >
-          <span className="role-card__agent-avatar" aria-hidden="true">
-            ∅
-          </span>
-          <span className="role-card__agent-name">No agent assigned</span>
-        </div>
-      )}
+      <div
+        className={"role-card__slot" + (ghost ? " role-card__slot--ghost" : "")}
+        role="note"
+        title={
+          ghost
+            ? "Informational only — this does not block Save"
+            : "Live projection of the agent→role assignment"
+        }
+      >
+        {ghost ? (
+          <span className="role-card__slot-empty">⬚ no agent — ghost slot</span>
+        ) : (
+          <ul className="role-card__slot-agents">
+            {agents.map((agent) => (
+              <li key={agent.id} className="role-card__slot-agent">
+                <span className="role-card__agent-avatar" aria-hidden="true">
+                  {agentAvatar(agent.name)}
+                </span>
+                <span className="role-card__agent-name">{agent.name}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       {isCeo && (
         <div className="role-card__reports-note">reports to: Human / Board</div>
       )}
@@ -194,6 +216,10 @@ export function HierarchyView(props: HierarchyViewProps) {
   return (
     <div className="team-hierarchy">
       <div className="team-hierarchy__chart">
+        <p className="team-hierarchy__projection-note">
+          Live projection — each agent sits in its role&apos;s slot; dashed
+          slots are unfilled roles.
+        </p>
         <ul className="team-hierarchy__tree">
           {state.roots.map((root) => (
             <RoleNode

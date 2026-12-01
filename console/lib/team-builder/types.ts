@@ -15,6 +15,19 @@ export interface TeamProcessStep {
   roleRef: string;
 }
 
+/**
+ * One agent→role assignment (ISI-8082, redlines ISI-8073 Rev 2.2 A). The
+ * binding edge lives on Agent.spec.roleRef (Required since ADR-0033); the
+ * Agents tab and the Hierarchy projection are two views of this same
+ * dataset — the role is the pivot, the agent fills the slot.
+ */
+export interface AgentAssignment {
+  /** Roster agent id (the fleet AgentWire id). */
+  id: string;
+  /** Agent display name. */
+  name: string;
+}
+
 /** A role node in the team builder. */
 export interface TeamBuilderRole {
   /** Stable unique role id — node identity in the tree. */

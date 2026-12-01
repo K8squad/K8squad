@@ -18,6 +18,15 @@
 // A11y (brief): validation is icon + text + color, never color alone; reorder
 // works from the keyboard through the move buttons; prefers-reduced-motion
 // and narrow-width collapse are handled in globals.css.
+//
+// ISI-8082 (redlines ISI-8073 Rev 2.2 B): the stage config is LEGIBLE. Rows
+// read "{n} {Stage} → executed by: {Role} ▾" (never "stage / roleRef"); the
+// owner field is labelled "Executed by" with the helper "the role that
+// performs this step; it must be a role in this team."; the pipeline header
+// carries the framing line "the ordered steps this manager delegates, and
+// who runs each"; and each manager's empty state shows a WORKED EXAMPLE
+// before the user authors their own (Eng Manager + Product Manager
+// canonical). The Rev-2 optionality note stays.
 
 import { Fragment, useMemo, useState, type DragEvent } from "react";
 
@@ -63,6 +72,62 @@ function ownerKey(role: TeamBuilderRole): string {
   return role.ref ?? role.slug ?? role.id;
 }
 
+/**
+ * Worked-example pipelines (ISI-8082, redlines Rev 2.2 B③): shown in a
+ * manager's empty state BEFORE the user authors their own. The two canonical
+ * examples from the redlines; any other manager gets the Eng Manager shape
+ * as the illustration (flagged as an example — the roles are illustrative,
+ * the user's team will differ).
+ */
+const WORKED_EXAMPLES = {
+  eng: [
+    { stage: "code", role: "Coder" },
+    { stage: "review", role: "Code Reviewer" },
+    { stage: "test", role: "Test Architect" },
+  ],
+  product: [
+    { stage: "brainstorm", role: "Brainstormer" },
+    { stage: "prd", role: "Product Manager" },
+    { stage: "architecture", role: "Architect" },
+  ],
+} as const;
+
+/** The worked example for a manager name (canonical match, else the Eng shape). */
+function workedExampleFor(managerName: string) {
+  const n = managerName.toLowerCase();
+  if (n.includes("product") && n.includes("manager")) {
+    return WORKED_EXAMPLES.product;
+  }
+  return WORKED_EXAMPLES.eng;
+}
+
+function WorkedExample({ managerName }: { managerName: string }) {
+  const example = workedExampleFor(managerName);
+  const canonical =
+    managerName.toLowerCase().includes("eng") ||
+    managerName.toLowerCase().includes("product");
+  return (
+    <div className="team-processes__worked-example" role="note">
+      <p className="team-processes__worked-example-title">
+        A worked pipeline, before you author your own:
+      </p>
+      <ul className="team-processes__worked-example-stages">
+        {example.map((step) => (
+          <li key={step.stage}>
+            <strong>{step.stage}</strong> → executed by: {step.role}
+          </li>
+        ))}
+      </ul>
+      {!canonical && (
+        <p className="team-processes__worked-example-hint">
+          (example — the stages and roles above are illustrative; pick ones that
+          exist in this team)
+        </p>
+      )}
+    </div>
+  );
+}
+
 interface StageCardProps {
   index: number;
   total: number;
@@ -98,7 +163,6 @@ function StageCard(p: StageCardProps) {
       }}
     >
       <div className="stage-card__head">
-        <span className="stage-card__num">Stage {index + 1}</span>
         <span
           className="stage-card__handle"
           title="Drag to reorder"
@@ -138,7 +202,14 @@ function StageCard(p: StageCardProps) {
           </button>
         </div>
       </div>
+      {/*
+        ISI-8082 (redlines Rev 2.2 B①): the row reads as a sentence —
+        "{n} {Stage} → executed by: {Role} ▾" — never "stage / roleRef".
+      */}
       <div className="stage-card__fields">
+        <span className="stage-card__num" aria-hidden="true">
+          {index + 1}
+        </span>
         <input
           className="stage-card__label"
           type="text"
@@ -149,27 +220,40 @@ function StageCard(p: StageCardProps) {
             p.onUpdate(index, { ...step, stage: event.target.value })
           }
         />
-        <select
-          className="stage-card__owner"
-          value={step.roleRef}
-          aria-label={"Stage " + (index + 1) + " owner role"}
-          onChange={(event) =>
-            p.onUpdate(index, { ...step, roleRef: event.target.value })
-          }
-        >
-          <option value="" disabled>
-            Select owner…
-          </option>
-          {step.roleRef !== "" && !knownOwnerValue && (
-            <option value={step.roleRef}>{step.roleRef} (current)</option>
-          )}
-          {roles.map((role) => (
-            <option key={role.id} value={ownerKey(role)}>
-              {role.name}
+        <span className="stage-card__arrow" aria-hidden="true">
+          →
+        </span>
+        <label className="stage-card__owner-label">
+          <span className="stage-card__owner-label-text">executed by:</span>
+          <select
+            className="stage-card__owner"
+            value={step.roleRef}
+            aria-label={"Stage " + (index + 1) + " executed-by role"}
+            onChange={(event) =>
+              p.onUpdate(index, { ...step, roleRef: event.target.value })
+            }
+          >
+            <option value="" disabled>
+              — pick a role —
             </option>
-          ))}
-        </select>
+            {step.roleRef !== "" && !knownOwnerValue && (
+              <option value={step.roleRef}>{step.roleRef} (current)</option>
+            )}
+            {roles.map((role) => (
+              <option key={role.id} value={ownerKey(role)}>
+                {role.name}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
+      {/*
+        ISI-8082 (redlines Rev 2.2 B②): the helper under the owner dropdown —
+        ties the field to the process-roles-resolve invariant.
+      */}
+      <p className="stage-card__owner-helper">
+        the role that performs this step; it must be a role in this team.
+      </p>
       <div
         className={
           "stage-card__validation stage-card__validation--" + validation.status
@@ -361,8 +445,12 @@ export function ProcessesView({
                 · {selected.slug}
               </span>
             </h2>
+            {/*
+              ISI-8082 (redlines Rev 2.2 B): the framing line replaces the
+              bare "drag stages to reorder" copy (the handle keeps the hint).
+            */}
             <p className="team-processes__head-sub">
-              Process pipeline — drag stages to reorder
+              the ordered steps this manager delegates, and who runs each
             </p>
             {validationCounts.invalid > 0 ? (
               <span className="team-processes__pill team-processes__pill--bad">
@@ -423,6 +511,11 @@ export function ProcessesView({
                 No process for {selected.name} yet — processes are optional; the
                 team is valid without one.
               </p>
+              {/*
+                ISI-8082 (redlines Rev 2.2 B③): the worked example shows what a
+                pipeline looks like BEFORE the user authors their own.
+              */}
+              <WorkedExample managerName={selected.name} />
               <div className="team-processes__empty-actions">
                 <button type="button" onClick={() => onGoToTab?.("templates")}>
                   Seed from template

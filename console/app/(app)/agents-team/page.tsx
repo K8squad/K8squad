@@ -49,7 +49,16 @@ export default async function AgentsTeamPage({
           the Hierarchy, optionally add Processes, then Save.
         </p>
       </header>
-      <TeamBuilderShell team={scopedTeam} initialTab={initialTab} />
+      {/*
+        ISI-8082 (redlines Rev 2.1 item 9): the admin flag drives the scope
+        bar's Project ▾ › Team ▾ pickers; a tenant's scope is authoritative
+        server-side and renders read-only.
+      */}
+      <TeamBuilderShell
+        team={scopedTeam}
+        initialTab={initialTab}
+        isAdmin={v.access === "admin"}
+      />
     </main>
   );
 }

@@ -83,4 +83,54 @@ describe("mapRosterToTeamBuilder", () => {
     expect(projection.skillsByRole["role-backend"]).toEqual(["go", "k8s"]);
     expect(projection.skillsByRole["role-review"]).toBeUndefined();
   });
+
+  it("builds the agent→role assignment dataset (ISI-8082, Rev 2.2 A)", () => {
+    const projection = mapRosterToTeamBuilder(roles, agents);
+    // Bound agents keyed by engine role id with their roster ids.
+    expect(projection.agentsByRole["role-backend"]).toEqual([
+      { id: "a1", name: "alphadog" },
+    ]);
+    expect(projection.agentsByRole["role-review"]).toEqual([
+      { id: "a2", name: "reviewer-01" },
+    ]);
+    // A role with no bound agent has no entry — the ghost-slot case.
+    expect(projection.agentsByRole["role-ceo"]).toBeUndefined();
+    // An agent with no role never lands in a slot.
+    expect(JSON.stringify(projection.agentsByRole)).not.toContain("unbound");
+  });
+
+  it("groups multiple agents on one role and derives the joined display string", () => {
+    const two: AgentWire[] = [
+      { ...agents[0]! },
+      {
+        id: "a4",
+        name: "betafish",
+        namespace: "default",
+        role: "Backend Dev",
+        skillCount: 0,
+      },
+    ];
+    const projection = mapRosterToTeamBuilder(roles, two);
+    expect(projection.agentsByRole["role-backend"]).toEqual([
+      { id: "a1", name: "alphadog" },
+      { id: "a4", name: "betafish" },
+    ]);
+    expect(projection.agentNamesByRole["role-backend"]).toBe(
+      "alphadog, betafish",
+    );
+  });
+
+  it("treats an agent whose role is outside the mapped roster as unassigned", () => {
+    const stray: AgentWire[] = [
+      {
+        id: "a5",
+        name: "stray",
+        namespace: "default",
+        role: "Ghost Role",
+        skillCount: 0,
+      },
+    ];
+    const projection = mapRosterToTeamBuilder(roles, stray);
+    expect(Object.keys(projection.agentsByRole)).toHaveLength(0);
+  });
 });

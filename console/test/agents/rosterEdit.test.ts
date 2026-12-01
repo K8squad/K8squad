@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   agentModelPut,
+  agentRolePut,
   agentSkillsPut,
   partitionAgentSkills,
   putCompose,
@@ -38,6 +39,27 @@ const agentDetail: AgentDetailWire = {
   model: "",
   credentialSecretRef: { name: "agent-7-cred" },
 };
+
+describe("agentRolePut", () => {
+  it("sends identity + the new roleRef only — the binding edge commit (ISI-8082, Rev 2.2 A)", () => {
+    const body = agentRolePut(agentDetail, "coder");
+    expect(body).toEqual({
+      name: "agent-7",
+      runtimeRef: { name: "claude-code" },
+      roleRef: { name: "coder" },
+      credentialSecretRef: { name: "agent-7-cred" },
+    });
+    // The classic silent-drop fields are NOT on the wire (ISI-5359 merge).
+    expect(body).not.toHaveProperty("model");
+    expect(body).not.toHaveProperty("skillRefs");
+  });
+
+  it("replaces the round-tripped roleRef, never merges roleRefs", () => {
+    const body = agentRolePut(agentDetail, "reviewer");
+    expect(body.roleRef).toEqual({ name: "reviewer" });
+    expect(agentDetail.roleRef).toEqual({ name: "engineer" }); // source untouched
+  });
+});
 
 describe("roleModelPut", () => {
   it("sends identity + the model field only — unsent spec fields are the merge's job", () => {

@@ -15,10 +15,20 @@
  * map with no manager and land in the unparented tray, which the rail
  * reports honestly (that is the designed slice A UX for un-wired data: tray
  * roles block Save).
+ *
+ * ISI-8082 (redlines ISI-8073 Rev 2.2 A): the projection also carries the
+ * agent→role ASSIGNMENT dataset — agentsByRole, the one source the Agents
+ * tab and the Hierarchy projection both render (two views of one dataset).
+ * The joined agentNamesByRole stays as a derived display string so the
+ * secondary chip and the projection can never disagree.
  */
 
 import type { RoleWire } from "@/lib/agents/roster";
-import type { TeamBuilderRole, TeamProcessStep } from "./types";
+import type {
+  AgentAssignment,
+  TeamBuilderRole,
+  TeamProcessStep,
+} from "./types";
 
 /** Optional projection of the backend Role spec (ISI-7946 fields). */
 export interface BffRoleSpec {
@@ -34,7 +44,14 @@ export type TeamBuilderSourceRole = RoleWire & { spec?: BffRoleSpec };
 /** The engine input plus the card enrichment indexes HierarchyView renders. */
 export interface TeamBuilderProjection {
   roles: TeamBuilderRole[];
-  /** Bound agent names by engine role id (agents group by their role name). */
+  /**
+   * The agent→role assignment dataset (ISI-8082, Rev 2.2 A): engine role id →
+   * the agents holding that role. The Hierarchy tab renders each agent in its
+   * role's slot; an empty bucket is a ghost slot (the coverage view). The
+   * Agents tab renders the same edges from the roster rows themselves.
+   */
+  agentsByRole: Record<string, AgentAssignment[]>;
+  /** Bound agent names by engine role id (joined display string — derived). */
   agentNamesByRole: Record<string, string>;
   /** Inherited skill chips by engine role id (the roster defaultSkills). */
   skillsByRole: Record<string, string[]>;
@@ -53,26 +70,33 @@ function slugFor(name: string): string {
  * Pure: same input in, same output out — no network, no clocks. Engine role
  * identity is the roster uid; `ref` carries the role NAME so backend
  * roleRefs that key by name resolve through the engine's multi-key index.
+ * Agents group by their role NAME (AgentWire.role); an agent with no role or
+ * a role outside the mapped roster stays unassigned (amber on the Agents
+ * tab) — it never fabricates a tree slot.
  */
 export function mapRosterToTeamBuilder(
   roles: TeamBuilderSourceRole[],
-  agents: ReadonlyArray<{ name: string; role?: string }>,
+  agents: ReadonlyArray<{ id?: string; name: string; role?: string }>,
 ): TeamBuilderProjection {
   const idByName = new Map<string, string>();
   for (const role of roles) idByName.set(role.name, role.uid);
 
-  const namesByRole = new Map<string, string[]>();
+  const agentsByRole: Record<string, AgentAssignment[]> = {};
   for (const agent of agents) {
     const roleId = agent.role ? idByName.get(agent.role) : undefined;
     if (!roleId) continue;
-    const bucket = namesByRole.get(roleId);
-    if (bucket) bucket.push(agent.name);
-    else namesByRole.set(roleId, [agent.name]);
+    const assignment: AgentAssignment = {
+      id: agent.id ?? agent.name,
+      name: agent.name,
+    };
+    const bucket = agentsByRole[roleId];
+    if (bucket) bucket.push(assignment);
+    else agentsByRole[roleId] = [assignment];
   }
 
   const agentNamesByRole: Record<string, string> = {};
-  for (const [roleId, names] of namesByRole)
-    agentNamesByRole[roleId] = names.join(", ");
+  for (const [roleId, bound] of Object.entries(agentsByRole))
+    agentNamesByRole[roleId] = bound.map((a) => a.name).join(", ");
 
   const skillsByRole: Record<string, string[]> = {};
   for (const role of roles) {
@@ -92,7 +116,7 @@ export function mapRosterToTeamBuilder(
     })),
   }));
 
-  return { roles: mapped, agentNamesByRole, skillsByRole };
+  return { roles: mapped, agentsByRole, agentNamesByRole, skillsByRole };
 }
 
 /**
