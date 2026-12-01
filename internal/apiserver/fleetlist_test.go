@@ -927,3 +927,61 @@ func TestSkillViewUsedByIndex(t *testing.T) {
 		t.Fatalf("sk-b should have no referrers: %+v", vb.UsedBy)
 	}
 }
+
+// TestFleetRoleListProjectsOrgChartSpec (ISI-8083 round-trip): the fleet Role
+// list must carry the org-chart spec — reportsTo + process — with refs
+// resolved to Role NAMES: a name-stored edge (the compose merge-PUT shape)
+// passes through, a UID-stored edge (the original ISI-7946 seeding shape)
+// resolves against the listed roles, and the root projects as no spec.
+func TestFleetRoleListProjectsOrgChartSpec(t *testing.T) {
+	const teamUID = "11111111-2222-3333-4444-555555555555"
+	root := roleObj("squad-a", "ceo", "r-ceo", "p-ceo", "")              // root: no edge
+	boss := roleObj("squad-a", "boss", "r-boss", "p-boss", "")           // edge by NAME
+	architect := roleObj("squad-a", "architect", "r-arch", "p-arch", "") // edge by UID
+	manager := roleObj("squad-a", "manager", "r-mgr", "p-mgr", "")       // UID edge + pipeline
+	boss.Spec.ReportsTo = &ksquadv1.ObjectRef{Name: "ceo"}
+	architect.Spec.ReportsTo = &ksquadv1.ObjectRef{Name: "r-ceo"} // the root's UID
+	manager.Spec.ReportsTo = &ksquadv1.ObjectRef{Name: "r-boss"}  // the boss's UID
+	manager.Spec.Process = []ksquadv1.ProcessStage{
+		{Stage: "design", RoleRef: ksquadv1.ObjectRef{Name: "r-arch"}}, // UID ref
+		{Stage: "build", RoleRef: ksquadv1.ObjectRef{Name: "manager"}}, // name ref
+	}
+	objs := []client.Object{
+		teamWithMembers("squad-a", "alpha", teamUID, nil, nil),
+		root, boss, architect, manager,
+	}
+	r := newFleetReader(t, objs...)
+	list, err := r.Roles(context.Background(), teamUID, false)
+	if err != nil {
+		t.Fatalf("Roles: %v", err)
+	}
+	entry := func(name string) RoleListEntry {
+		for _, e := range list.Roles {
+			if e.Name == name {
+				return e
+			}
+		}
+		t.Fatalf("role %s not listed", name)
+		return RoleListEntry{}
+	}
+	if e := entry("ceo"); e.Spec != nil {
+		t.Errorf("root role must project no spec, got %+v", e.Spec)
+	}
+	if e := entry("boss"); e.Spec == nil || e.Spec.ReportsTo == nil || *e.Spec.ReportsTo != "ceo" {
+		t.Errorf("name-stored edge must pass through: %+v", e.Spec)
+	}
+	if e := entry("architect"); e.Spec == nil || e.Spec.ReportsTo == nil || *e.Spec.ReportsTo != "ceo" {
+		t.Errorf("UID-stored edge must resolve to the root's name: %+v", e.Spec)
+	}
+	e := entry("manager")
+	if e.Spec == nil || e.Spec.ReportsTo == nil || *e.Spec.ReportsTo != "boss" {
+		t.Errorf("UID-stored edge must resolve to the manager's name: %+v", e.Spec)
+	}
+	want := []RoleListProcessStage{
+		{Stage: "design", RoleRef: "architect"},
+		{Stage: "build", RoleRef: "manager"},
+	}
+	if len(e.Spec.Process) != 2 || e.Spec.Process[0] != want[0] || e.Spec.Process[1] != want[1] {
+		t.Errorf("process refs must resolve (UID and name): got %+v want %+v", e.Spec.Process, want)
+	}
+}
