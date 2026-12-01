@@ -1,17 +1,14 @@
-// app/(app)/agents-team/page.tsx — the unified Agents & Team surface (ISI-5362 / S5, epic
-// ISI-5357; mockups ISI-5306). The redesign folds the separate Agents / Teams / Skills nav nodes
-// into ONE two-axis master-detail surface: ORG (Teams ▸ Agents) + LIBRARY (Roles, Skills) +
-// ORG DEFAULTS (the ModelConfig singleton).
+// app/(app)/agents-team/page.tsx — the Team Builder surface (ISI-8022 /
+// ISI-8034 slice A UI; brief docs/bmad/design/isi-8019). The flat Agents &
+// Team list (ISI-5362 / S5) becomes the Agents tab of the 4-tab Team Builder
+// shell: Hierarchy | Processes | Templates | Agents.
 //
-// Inline edit (Frame 02/03) is LIVE: the Model and Skills tabs write through the field-scoped
-// merge PUT (ISI-5359, merged) with the role round-trip (ISI-5358, merged) — a save sends only
-// its edited field, so unsent live fields survive. Shared-role edits confirm their blast radius
-// (the usedBy index, ISI-5361) before committing. Full-form editing stays on /compose.
-//
-// Nav consolidation LANDED (ISI-5432): this is the canonical org surface — the rail's one
-// "Agents & Team" node points here, and the legacy /teams + /agents list routes redirect to it.
+// Server shell only: the TeamBuilderShell client component owns the tabs,
+// loads the roster through the fleet LIST client (loadRoster) and maps it
+// into the shared engine (lib/team-builder) — the validation engine,
+// HierarchyView and invariant styles landed with ISI-8025 slice A.
 
-import { AgentsTeamWorkspace } from "@/components/agents/roster/AgentsTeamWorkspace";
+import { TeamBuilderShell } from "@/components/team-builder/TeamBuilderShell";
 import { viewer } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -19,27 +16,32 @@ export const dynamic = "force-dynamic";
 export default async function AgentsTeamPage({
   searchParams,
 }: {
-  searchParams: Promise<{ team?: string }>;
+  searchParams: Promise<{ team?: string; tab?: string }>;
 }) {
-  const { team } = await searchParams;
-  // A global admin has no home tenancy; the ?team= selector scopes an explicit cross-squad read
-  // (the same act-as-team seam the squad LIST reads already honour). A tenant omits it and the
-  // server scopes to their one Team.
+  const { team, tab } = await searchParams;
+  // A global admin has no home tenancy; the ?team= selector scopes an explicit
+  // cross-squad read (the same act-as-team seam the squad LIST reads already
+  // honour). A tenant omits it and the server scopes to their one Team.
   const v = await viewer();
   const scopedTeam = v.access === "admin" ? team : undefined;
+  // ?tab= deep link into the shell (default: Hierarchy).
+  const initialTab =
+    tab === "processes" || tab === "templates" || tab === "agents"
+      ? tab
+      : undefined;
 
   return (
     <main className="agents-team-page">
       <header className="agents-team-page__head">
         <h1>Agents &amp; Team</h1>
         <p className="muted">
-          Your org, roles and skills in one place — Teams ▸ Agents, the shared
-          Roles/Skills library, and the org default model. Open any node to read
-          its detail; the Model and Skills tabs edit inline (shared-role changes
-          show their blast radius first).
+          Build the org before you run it — the Hierarchy tab draws the
+          reporting tree with live admission rules; Processes and Templates
+          arrive with the next slices; the Agents tab keeps the full roster,
+          roles and skills.
         </p>
       </header>
-      <AgentsTeamWorkspace team={scopedTeam} />
+      <TeamBuilderShell team={scopedTeam} initialTab={initialTab} />
     </main>
   );
 }
