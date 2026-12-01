@@ -14,6 +14,7 @@ import { useEffect, useRef } from "react";
 import {
   deriveTeamBuilderState,
   type InvariantId,
+  type ServerRuleId,
   type TeamBuilderRole,
 } from "@/lib/team-builder";
 
@@ -33,6 +34,22 @@ const FIX_TAB_BY_INVARIANT: Record<InvariantId, SaveGateFixTab> = {
   "single-ceo-root": "hierarchy",
   "acyclic-resolves-to-ceo": "hierarchy",
   "process-roles-resolve": "processes",
+};
+
+/**
+ * The server-only failure cases (validator_orgchart.go) mapped to the tab a
+ * Fix -> jump lands on — the extension of FIX_TAB_BY_INVARIANT for the rules
+ * the client gate cannot see (ISI-8075, redlines ISI-8073 Rev 2). The banner
+ * parses the server's own rejection; it never re-implements the rules.
+ */
+export const FIX_TAB_BY_SERVER_RULE: Record<ServerRuleId, SaveGateFixTab> = {
+  "edge-not-on-team": "hierarchy",
+  "single-root": "hierarchy",
+  acyclic: "hierarchy",
+  "process-roles-in-team": "processes",
+  "delegation-cycle": "processes",
+  "flat-team-no-root": "hierarchy",
+  unknown: "hierarchy",
 };
 
 export function SaveGate({ roles, onClose, onSave, onFix }: SaveGateProps) {

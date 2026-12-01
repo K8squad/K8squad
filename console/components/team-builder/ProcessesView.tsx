@@ -34,6 +34,26 @@ export interface ProcessesViewProps {
   roles: TeamBuilderRole[];
   /** Replace a manager's pipeline (local projection edit; Save lands in slice C). */
   onSetProcess?: (roleId: string, process: TeamProcessStep[]) => void;
+  /**
+   * Jump to another tab from the guided empty states (ISI-8075): "Seed from
+   * template" -> Templates, "Build the tree" -> Hierarchy.
+   */
+  onGoToTab?: (tab: "hierarchy" | "templates") => void;
+}
+
+/**
+ * The optionality note (ISI-8075, redlines ISI-8073 Rev 2): no backend rule
+ * requires a process to exist — rules 4/5 only fire on a process that is
+ * present and wrong. Shown once, at the top of the tab.
+ */
+function ProcessesOptionalNote() {
+  return (
+    <p className="team-processes__optional-note" role="note">
+      <span aria-hidden="true">ℹ</span> Processes are optional — a team is valid
+      with no process at all. Add one when a manager should route work through
+      ordered stages.
+    </p>
+  );
 }
 
 type EngineState = ReturnType<typeof deriveTeamBuilderState>;
@@ -179,7 +199,11 @@ function StageCard(p: StageCardProps) {
 }
 
 /** Engine-driven per-manager pipeline editor (wireframe isi-8019-process). */
-export function ProcessesView({ roles, onSetProcess }: ProcessesViewProps) {
+export function ProcessesView({
+  roles,
+  onSetProcess,
+  onGoToTab,
+}: ProcessesViewProps) {
   const state = useMemo(() => deriveTeamBuilderState(roles), [roles]);
 
   // Managers: every role that is a reportsTo target, in roster order.
@@ -221,16 +245,28 @@ export function ProcessesView({ roles, onSetProcess }: ProcessesViewProps) {
 
   if (managers.length === 0) {
     return (
-      <section className="team-processes" aria-label="Processes">
-        <div className="team-processes__empty">
-          <h2>No managers yet</h2>
-          <p>
-            A manager is any role at least one role reports to. Build the
-            reporting tree in the Hierarchy tab first — managers appear here as
-            soon as they have direct reports.
-          </p>
-        </div>
-      </section>
+      <div className="team-processes-wrap">
+        <ProcessesOptionalNote />
+        <section className="team-processes" aria-label="Processes">
+          <div className="team-processes__empty team-processes__empty--guided">
+            <h2>No managers yet</h2>
+            <p>
+              A manager is any role at least one role reports to. Build the
+              reporting tree in the Hierarchy tab first — managers appear here
+              as soon as they have direct reports. A team without processes is
+              still valid.
+            </p>
+            <div className="team-processes__empty-actions">
+              <button type="button" onClick={() => onGoToTab?.("hierarchy")}>
+                Build the tree in Hierarchy →
+              </button>
+              <button type="button" onClick={() => onGoToTab?.("templates")}>
+                Seed from template
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
     );
   }
   if (!selected) return null;
@@ -262,184 +298,206 @@ export function ProcessesView({ roles, onSetProcess }: ProcessesViewProps) {
   };
 
   return (
-    <div className="team-processes">
-      <nav className="team-processes__managers" aria-label="Managers">
-        <h2>Managers</h2>
-        <ul className="team-processes__manager-list">
-          {managers.map((m) => {
-            const active = m.id === selected.id;
-            const procCount = m.process?.length ?? 0;
-            return (
-              <li key={m.id}>
-                <button
-                  type="button"
-                  className={
-                    "team-processes__manager" +
-                    (active ? " team-processes__manager--active" : "")
-                  }
-                  aria-current={active ? "true" : undefined}
-                  onClick={() => {
-                    setSelectedId(m.id);
-                    setDragFrom(null);
-                    setDropTarget(null);
-                  }}
-                >
-                  <span className="team-processes__manager-name">{m.name}</span>
-                  <span className="team-processes__manager-slug">
-                    role: {m.slug}
-                  </span>
-                  {procCount > 0 && (
-                    <span
-                      className="team-processes__manager-proc"
-                      title={procCount + " process stage(s)"}
-                    >
-                      <span aria-hidden="true">⚙</span> {procCount}
+    <div className="team-processes-wrap">
+      <ProcessesOptionalNote />
+      <div className="team-processes">
+        <nav className="team-processes__managers" aria-label="Managers">
+          <h2>Managers</h2>
+          <ul className="team-processes__manager-list">
+            {managers.map((m) => {
+              const active = m.id === selected.id;
+              const procCount = m.process?.length ?? 0;
+              return (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    className={
+                      "team-processes__manager" +
+                      (active ? " team-processes__manager--active" : "")
+                    }
+                    aria-current={active ? "true" : undefined}
+                    onClick={() => {
+                      setSelectedId(m.id);
+                      setDragFrom(null);
+                      setDropTarget(null);
+                    }}
+                  >
+                    <span className="team-processes__manager-name">
+                      {m.name}
                     </span>
-                  )}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        <button
-          type="button"
-          className="team-processes__add-process"
-          onClick={addStage}
-        >
-          + Add process to a manager
-        </button>
-      </nav>
-
-      <section
-        className="team-processes__pipeline"
-        aria-label={"Process pipeline for " + selected.name}
-      >
-        <header className="team-processes__head">
-          <h2>
-            {selected.name}{" "}
-            <span className="team-processes__head-role">· {selected.slug}</span>
-          </h2>
-          <p className="team-processes__head-sub">
-            Process pipeline — drag stages to reorder
-          </p>
-          {validationCounts.invalid > 0 ? (
-            <span className="team-processes__pill team-processes__pill--bad">
-              {"Save blocked — " +
-                validationCounts.invalid +
-                " stage owner" +
-                (validationCounts.invalid === 1 ? "" : "s") +
-                " not in the team"}
-            </span>
-          ) : validationCounts.advisory > 0 ? (
-            <span className="team-processes__pill team-processes__pill--warn">
-              {"Pipeline valid — " +
-                validationCounts.advisory +
-                " cross-team stage owner" +
-                (validationCounts.advisory === 1 ? "" : "s")}
-            </span>
-          ) : steps.length > 0 ? (
-            <span className="team-processes__pill team-processes__pill--ok">
-              Pipeline valid
-            </span>
-          ) : null}
-        </header>
-
-        <ol className="team-processes__stages">
-          {steps.map((step, index) => (
-            <Fragment key={index}>
-              {index > 0 && (
-                <li className="team-processes__flow" aria-hidden="true">
-                  →
+                    <span className="team-processes__manager-slug">
+                      role: {m.slug}
+                    </span>
+                    {procCount > 0 && (
+                      <span
+                        className="team-processes__manager-proc"
+                        title={procCount + " process stage(s)"}
+                      >
+                        <span aria-hidden="true">⚙</span> {procCount}
+                      </span>
+                    )}
+                  </button>
                 </li>
-              )}
-              <StageCard
-                index={index}
-                total={steps.length}
-                step={step}
-                state={state}
-                manager={selected}
-                roles={state.roles}
-                isDropTarget={dropTarget === index}
-                onUpdate={update}
-                onRemove={remove}
-                onMove={move}
-                onDragStart={onDragStart}
-                onDragOver={onDragOverCard}
-                onDrop={onDropCard}
-                onDragEnd={onDragEnd}
-              />
-            </Fragment>
-          ))}
-        </ol>
+              );
+            })}
+          </ul>
+          <button
+            type="button"
+            className="team-processes__add-process"
+            onClick={addStage}
+          >
+            + Add process to a manager
+          </button>
+        </nav>
 
-        {steps.length === 0 && (
-          <p className="team-processes__empty-pipeline">
-            No stages yet — add the first stage below.
-          </p>
-        )}
-        <button
-          type="button"
-          className="team-processes__add-stage"
-          onClick={addStage}
+        <section
+          className="team-processes__pipeline"
+          aria-label={"Process pipeline for " + selected.name}
         >
-          + Add stage
-        </button>
-      </section>
+          <header className="team-processes__head">
+            <h2>
+              {selected.name}{" "}
+              <span className="team-processes__head-role">
+                · {selected.slug}
+              </span>
+            </h2>
+            <p className="team-processes__head-sub">
+              Process pipeline — drag stages to reorder
+            </p>
+            {validationCounts.invalid > 0 ? (
+              <span className="team-processes__pill team-processes__pill--bad">
+                {"Save blocked — " +
+                  validationCounts.invalid +
+                  " stage owner" +
+                  (validationCounts.invalid === 1 ? "" : "s") +
+                  " not in the team"}
+              </span>
+            ) : validationCounts.advisory > 0 ? (
+              <span className="team-processes__pill team-processes__pill--warn">
+                {"Pipeline valid — " +
+                  validationCounts.advisory +
+                  " cross-team stage owner" +
+                  (validationCounts.advisory === 1 ? "" : "s")}
+              </span>
+            ) : steps.length > 0 ? (
+              <span className="team-processes__pill team-processes__pill--ok">
+                Pipeline valid
+              </span>
+            ) : null}
+          </header>
 
-      <aside className="team-processes__rail" aria-label="How stages work">
-        <h2>How stages work</h2>
-        <p className="team-processes__rail-text">
-          The stages form an ordered pipeline for this manager. When a stage
-          settles, the manager advances the work to the next stage and
-          dispatches it to the role that owns that stage (WS-C/WS-D
-          notifications up the chain).
-        </p>
-        <p className="team-processes__rail-text">
-          <span className="team-processes__rail-field">
-            Field written: Role.spec.process[]
-          </span>{" "}
-          — the ordered {"{ stage, roleRef }"} list edited here, stored on the
-          manager&apos;s Role.
-        </p>
-        <h3>Owner states</h3>
-        <ul className="team-processes__legend">
-          <li>
-            <span
-              className="team-processes__legend-icon team-processes__legend-icon--ok"
-              aria-hidden="true"
+          <ol className="team-processes__stages">
+            {steps.map((step, index) => (
+              <Fragment key={index}>
+                {index > 0 && (
+                  <li className="team-processes__flow" aria-hidden="true">
+                    →
+                  </li>
+                )}
+                <StageCard
+                  index={index}
+                  total={steps.length}
+                  step={step}
+                  state={state}
+                  manager={selected}
+                  roles={state.roles}
+                  isDropTarget={dropTarget === index}
+                  onUpdate={update}
+                  onRemove={remove}
+                  onMove={move}
+                  onDragStart={onDragStart}
+                  onDragOver={onDragOverCard}
+                  onDrop={onDropCard}
+                  onDragEnd={onDragEnd}
+                />
+              </Fragment>
+            ))}
+          </ol>
+
+          {steps.length === 0 ? (
+            <div
+              className="team-processes__empty-pipeline team-processes__empty-pipeline--guided"
+              role="note"
             >
-              ✓
-            </span>
-            <span>
-              <strong>Valid</strong> — the owner is a role in the team.
-            </span>
-          </li>
-          <li>
-            <span
-              className="team-processes__legend-icon team-processes__legend-icon--warn"
-              aria-hidden="true"
+              <p>
+                No process for {selected.name} yet — processes are optional; the
+                team is valid without one.
+              </p>
+              <div className="team-processes__empty-actions">
+                <button type="button" onClick={() => onGoToTab?.("templates")}>
+                  Seed from template
+                </button>
+                <button type="button" onClick={addStage}>
+                  + Add stage
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="team-processes__add-stage"
+              onClick={addStage}
             >
-              ⚠
-            </span>
-            <span>
-              <strong>Cross-team</strong> — the owner exists but is not a direct
-              report of this manager; allowed, advisory.
-            </span>
-          </li>
-          <li>
-            <span
-              className="team-processes__legend-icon team-processes__legend-icon--bad"
-              aria-hidden="true"
-            >
-              ✕
-            </span>
-            <span>
-              <strong>Invalid</strong> — the owner is not a role in this team;
-              blocks Save.
-            </span>
-          </li>
-        </ul>
-      </aside>
+              + Add stage
+            </button>
+          )}
+        </section>
+
+        <aside className="team-processes__rail" aria-label="How stages work">
+          <h2>How stages work</h2>
+          <p className="team-processes__rail-text">
+            The stages form an ordered pipeline for this manager. When a stage
+            settles, the manager advances the work to the next stage and
+            dispatches it to the role that owns that stage (WS-C/WS-D
+            notifications up the chain).
+          </p>
+          <p className="team-processes__rail-text">
+            <span className="team-processes__rail-field">
+              Field written: Role.spec.process[]
+            </span>{" "}
+            — the ordered {"{ stage, roleRef }"} list edited here, stored on the
+            manager&apos;s Role.
+          </p>
+          <h3>Owner states</h3>
+          <ul className="team-processes__legend">
+            <li>
+              <span
+                className="team-processes__legend-icon team-processes__legend-icon--ok"
+                aria-hidden="true"
+              >
+                ✓
+              </span>
+              <span>
+                <strong>Valid</strong> — the owner is a role in the team.
+              </span>
+            </li>
+            <li>
+              <span
+                className="team-processes__legend-icon team-processes__legend-icon--warn"
+                aria-hidden="true"
+              >
+                ⚠
+              </span>
+              <span>
+                <strong>Cross-team</strong> — the owner exists but is not a
+                direct report of this manager; allowed, advisory.
+              </span>
+            </li>
+            <li>
+              <span
+                className="team-processes__legend-icon team-processes__legend-icon--bad"
+                aria-hidden="true"
+              >
+                ✕
+              </span>
+              <span>
+                <strong>Invalid</strong> — the owner is not a role in this team;
+                blocks Save.
+              </span>
+            </li>
+          </ul>
+        </aside>
+      </div>
     </div>
   );
 }

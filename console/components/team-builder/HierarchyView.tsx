@@ -37,6 +37,12 @@ interface NodeProps {
   props: HierarchyViewProps;
 }
 
+/** Avatar initial for the first bound agent name (chip face). */
+function agentAvatar(agentNames: string): string {
+  const first = agentNames.split(",")[0]?.trim();
+  return first ? first.slice(0, 1).toUpperCase() : "?";
+}
+
 function RoleCard(p: NodeProps) {
   const role = p.node.role;
   const isCeo = p.state.ceo != null && p.state.ceo.id === role.id;
@@ -47,7 +53,13 @@ function RoleCard(p: NodeProps) {
   const menuOpen = p.openMenuFor === role.id;
   const candidates = p.state.roles.filter((r) => r.id !== role.id);
   return (
-    <div className="role-card" data-testid={"role-card-" + role.id}>
+    <div
+      className="role-card"
+      data-testid={"role-card-" + role.id}
+      id={"team-builder-role-" + role.id}
+      data-role-id={role.id}
+      tabIndex={-1}
+    >
       <div className="role-card__head">
         {isCeo && (
           <span className="role-card__crown" aria-hidden="true">
@@ -75,7 +87,30 @@ function RoleCard(p: NodeProps) {
           Change manager…
         </button>
       </div>
-      {agent && <div className="role-card__agent">{agent}</div>}
+      {/*
+        ISI-8075 (redlines Rev 2): the agent binding is an avatar+name chip;
+        an unbound role shows the amber "No agent assigned" chip —
+        informational only, never a submit blocker.
+      */}
+      {agent ? (
+        <div className="role-card__agent role-card__agent--filled">
+          <span className="role-card__agent-avatar" aria-hidden="true">
+            {agentAvatar(agent)}
+          </span>
+          <span className="role-card__agent-name">{agent}</span>
+        </div>
+      ) : (
+        <div
+          className="role-card__agent role-card__agent--empty"
+          role="note"
+          title="Informational only — this does not block Save"
+        >
+          <span className="role-card__agent-avatar" aria-hidden="true">
+            ∅
+          </span>
+          <span className="role-card__agent-name">No agent assigned</span>
+        </div>
+      )}
       {isCeo && (
         <div className="role-card__reports-note">reports to: Human / Board</div>
       )}
