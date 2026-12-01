@@ -80,9 +80,18 @@ function Breadcrumb({ parts }: { parts: string[] }) {
   );
 }
 
-/** Deep-link into the compose wizard's edit mode — the full-form editor for this node. */
+/**
+ * Deep-link into the full-form editor for this node.
+ *
+ * ISI-8049: team editing lives in the Team Builder (/agents-team); every other kind keeps the
+ * compose wizard's edit mode. The /compose?kind=teams&mode=edit URL 307s there too, so this
+ * stays consistent even for stale bookmarks.
+ */
 function EditInCompose({ kind, name }: { kind: string; name: string }) {
-  const href = `/compose?kind=${encodeURIComponent(kind)}&mode=edit&name=${encodeURIComponent(name)}`;
+  const href =
+    kind === "teams"
+      ? `/agents-team?team=${encodeURIComponent(name)}&tab=hierarchy`
+      : `/compose?kind=${encodeURIComponent(kind)}&mode=edit&name=${encodeURIComponent(name)}`;
   return (
     <a className="btn roster-detail__compose-link" href={href}>
       Full-form edit
