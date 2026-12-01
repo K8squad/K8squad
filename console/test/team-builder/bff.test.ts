@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AgentWire } from "@/lib/agents/roster";
 import {
   mapRosterToTeamBuilder,
+  saveTeamBuilderRoles,
   type TeamBuilderSourceRole,
 } from "@/lib/team-builder/bff";
 
@@ -132,5 +133,82 @@ describe("mapRosterToTeamBuilder", () => {
     ];
     const projection = mapRosterToTeamBuilder(roles, stray);
     expect(Object.keys(projection.agentsByRole)).toHaveLength(0);
+  });
+});
+
+describe("saveTeamBuilderRoles (ISI-8083 compose write seam)", () => {
+  it("merge-PUTs each role to /api/compose/roles/{ref} with the flat merge body", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        calls.push({ url, init });
+        return new Response(null, { status: 200 });
+      }),
+    );
+    try {
+      const projection = mapRosterToTeamBuilder(
+        [
+          {
+            name: "CEO",
+            namespace: "default",
+            uid: "u-ceo",
+            defaultSkills: [],
+            spec: { reportsTo: null },
+          },
+          {
+            name: "Architect",
+            namespace: "default",
+            uid: "u-arch",
+            defaultSkills: [],
+            spec: {
+              reportsTo: "CEO",
+              process: [{ stage: "design", roleRef: "Architect" }],
+            },
+          },
+        ],
+        [],
+      );
+      await saveTeamBuilderRoles(projection.roles, "team-uid-1");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.url).toBe("/api/compose/roles/CEO?team=team-uid-1");
+    expect(calls[0]?.init.method).toBe("PUT");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      reportsTo: null,
+      process: null,
+    });
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({
+      reportsTo: { name: "CEO" },
+      process: [{ stage: "design", roleRef: { name: "Architect" } }],
+    });
+    expect(String(calls[1]?.init.body)).not.toContain('"spec"');
+  });
+
+  it("throws TeamBuilderSaveError with the verbatim status on a rejected save", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("nope", { status: 405 })),
+    );
+    try {
+      const projection = mapRosterToTeamBuilder(
+        [
+          {
+            name: "CEO",
+            namespace: "default",
+            uid: "u-ceo",
+            defaultSkills: [],
+          },
+        ],
+        [],
+      );
+      await expect(saveTeamBuilderRoles(projection.roles)).rejects.toThrow(
+        /HTTP 405/,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -237,6 +237,20 @@ type objectRefWire struct {
 	Namespace string `json:"namespace,omitempty"`
 }
 
+// processStageWire is the wire form of one ProcessStage (ISI-7946 WS-A):
+// the stage's name plus the Role that executes it.
+type processStageWire struct {
+	Stage   string        `json:"stage"`
+	RoleRef objectRefWire `json:"roleRef"`
+}
+
+func (w processStageWire) toStage() ksquadv1.ProcessStage {
+	return ksquadv1.ProcessStage{
+		Stage:   w.Stage,
+		RoleRef: w.RoleRef.toRef(),
+	}
+}
+
 func (o objectRefWire) toRef() ksquadv1.ObjectRef {
 	return ksquadv1.ObjectRef{Name: o.Name, Namespace: o.Namespace}
 }
@@ -365,6 +379,17 @@ type roleRequest struct {
 	ActivePhases    []string `json:"activePhases,omitempty"`
 	Coordinator     bool     `json:"coordinator,omitempty"`
 	CoordinatorMode string   `json:"coordinatorMode,omitempty"`
+	// ReportsTo / Process persist the ISI-7946 WS-A org-chart spec fields
+	// (role_types.go): the reporting edge (spec.reportsTo) and the manager's
+	// ordered stage pipeline (spec.process). They ride the same field-scoped
+	// merge as the rest of the wire (ISI-5359): unsent is carried from the
+	// live Role; JSON null clears the field (reportsTo null removes the
+	// edge, i.e. the root); a sent value overwrites. The Team admission
+	// webhook (GuardTeamOrgChart, ISI-7946) validates the resulting graph,
+	// the same authority as every other Role writer.
+	ReportsTo *objectRefWire     `json:"reportsTo,omitempty"`
+	Process   []processStageWire `json:"process,omitempty"`
+
 	// ResourceVersion and UsedBy are READ-ONLY fields RoleDetail projects (ISI-5361
 	// Gaps 6/7). The role PUT decode is strict (decodeComposeRequestStrict,
 	// ISI-5358 Gap 2), so
@@ -1090,6 +1115,20 @@ func (s *ComposeService) planRole(req roleRequest) applyPlan {
 	for _, ds := range req.DefaultSkills {
 		spec.DefaultSkills = append(spec.DefaultSkills, ds.toRef())
 	}
+	// ISI-7946 WS-A org-chart fields (ISI-8083 Team Builder save): map the
+	// merge body onto the spec. Unsent stays nil here and the ISI-5359
+	// merge carries the live value through; JSON null is cleared by the
+	// merge's RFC 7386 delete.
+	if req.ReportsTo != nil {
+		ref := req.ReportsTo.toRef()
+		spec.ReportsTo = &ref
+	}
+	if len(req.Process) > 0 {
+		spec.Process = make([]ksquadv1.ProcessStage, 0, len(req.Process))
+		for _, st := range req.Process {
+			spec.Process = append(spec.Process, st.toStage())
+		}
+	}
 	// Role-tier fallback rides the shared fallbackModelWire (its optional
 	// modelEndpointRef is the role's only BYO-endpoint seam; the primary has none).
 	if req.FallbackModel != nil {
@@ -1309,6 +1348,34 @@ func (s *ComposeService) handleAgent(create bool) http.HandlerFunc {
 	}
 }
 
+// dropUnsentFieldErrs removes field errors whose top-level wire field the
+// caller did not send on a merge-PUT (ISI-5359/ISI-8083): an unsent field
+// is merged from the live object, so requiring it would 422 a partial
+// merge the server can satisfy - e.g. the Team Builder's org-chart-only
+// Role merge, which sends reportsTo/process and no promptRef. Only the
+// first path segment matters: "promptRef.name" belongs to the top-level
+// "promptRef" field. Create (POST) keeps full required-ness - a create
+// has no live object to merge from.
+func dropUnsentFieldErrs(errs []fieldError, sent map[string]json.RawMessage) []fieldError {
+	if len(errs) == 0 {
+		return errs
+	}
+	out := make([]fieldError, 0, len(errs))
+	for _, e := range errs {
+		top := e.Field
+		for i := 0; i < len(top); i++ {
+			if top[i] == '.' {
+				top = top[:i]
+				break
+			}
+		}
+		if _, ok := sent[top]; ok {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func (s *ComposeService) handleRole(create bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req roleRequest
@@ -1321,7 +1388,14 @@ func (s *ComposeService) handleRole(create bool) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		s.applyEdit(w, r, create, s.planRole(req), sent)
+		plan := s.planRole(req)
+		if !create {
+			// Merge-PUT (ISI-5359): a field the caller did not send is merged
+			// from the live object, so required-field errors for unsent
+			// top-level fields must not 422 the partial merge (ISI-8083).
+			plan.errs = dropUnsentFieldErrs(plan.errs, sent)
+		}
+		s.applyEdit(w, r, create, plan, sent)
 	}
 }
 
