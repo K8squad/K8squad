@@ -608,8 +608,8 @@ export function TeamBuilderShell({
               <>
                 <span aria-hidden="true">⚠</span> Save rejected — the server
                 enforced {saveRejection.rows.length} rule
-                {saveRejection.rows.length === 1 ? "" : "s"} the pre-flight
-                gate cannot see:
+                {saveRejection.rows.length === 1 ? "" : "s"} the pre-flight gate
+                cannot see:
               </>
             ) : (
               // ISI-8019 gap #1 (ISI-8083): a non-admission HTTP status
@@ -617,8 +617,8 @@ export function TeamBuilderShell({
               // status instead of the misleading "enforced 1 rule" copy.
               <>
                 <span aria-hidden="true">⚠</span> Save rejected — HTTP{" "}
-                {saveHttpStatus ?? "???"} from the server, no admission
-                details (the raw body is shown below):
+                {saveHttpStatus ?? "???"} from the server, no admission details
+                (the raw body is shown below):
               </>
             )}
           </p>

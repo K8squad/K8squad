@@ -194,7 +194,14 @@ describe("saveTeamBuilderRoles (ISI-8083 compose write seam)", () => {
     );
     try {
       const projection = mapRosterToTeamBuilder(
-        [{ name: "CEO", namespace: "default", uid: "u-ceo", defaultSkills: [] }],
+        [
+          {
+            name: "CEO",
+            namespace: "default",
+            uid: "u-ceo",
+            defaultSkills: [],
+          },
+        ],
         [],
       );
       await expect(saveTeamBuilderRoles(projection.roles)).rejects.toThrow(
