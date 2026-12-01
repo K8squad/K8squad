@@ -34,11 +34,19 @@ export default async function AgentsTeamPage({
     <main className="agents-team-page">
       <header className="agents-team-page__head">
         <h1>Agents &amp; Team</h1>
+        {/*
+          ISI-8075 (redlines ISI-8073 Rev 2): the two-line mental-model
+          block — the project -> team -> roles -> agents spine, replacing the
+          stale "Processes and Templates arrive with the next slices" intro.
+        */}
         <p className="muted">
-          Build the org before you run it — the Hierarchy tab draws the
-          reporting tree with live admission rules; Processes and Templates
-          arrive with the next slices; the Agents tab keeps the full roster,
-          roles and skills.
+          A project selects a team; a team is a set of roles in a reporting
+          hierarchy; each role may run a process; agents bind to roles to
+          execute them.
+        </p>
+        <p className="muted">
+          The role is the orchestration pivot — agents plug into roles. Build
+          the Hierarchy, optionally add Processes, then Save.
         </p>
       </header>
       <TeamBuilderShell team={scopedTeam} initialTab={initialTab} />

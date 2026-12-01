@@ -121,6 +121,29 @@ export function toRoleSpecMerges(roles: TeamBuilderRole[]): RoleSpecMerge[] {
   }));
 }
 
+/**
+ * Save rejection carrying the server's verbatim response body (ISI-8075,
+ * redlines ISI-8073 Rev 2): the status alone is the opaque banner the
+ * redlines retire — the shell parses the webhook's field.ErrorList from
+ * `detail` (lib/team-builder/saveRejection).
+ */
+export class TeamBuilderSaveError extends Error {
+  /** Backend roleRef (role name) whose merge-PUT was rejected. */
+  readonly ref: string;
+  /** HTTP status the BFF surfaced. */
+  readonly status: number;
+  /** The server's response body, verbatim (may be a Kubernetes Status JSON). */
+  readonly detail: string;
+
+  constructor(ref: string, status: number, detail: string) {
+    super("Role merge-PUT failed for " + ref + ": HTTP " + String(status));
+    this.name = "TeamBuilderSaveError";
+    this.ref = ref;
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
 /** Submit every role spec merge through the console BFF (merge-PUT). */
 export async function saveTeamBuilderRoles(
   roles: TeamBuilderRole[],
@@ -139,12 +162,15 @@ export async function saveTeamBuilderRoles(
       },
     );
     if (!res.ok) {
-      throw new Error(
-        "Role merge-PUT failed for " +
-          merge.ref +
-          ": HTTP " +
-          String(res.status),
-      );
+      // Surface the rejection body verbatim so the shell banner can parse
+      // the webhook's field.ErrorList (ISI-8075) — never just the status.
+      let detail = "";
+      try {
+        detail = await res.text();
+      } catch {
+        detail = ""; // body already consumed or unreadable — status still fires
+      }
+      throw new TeamBuilderSaveError(merge.ref, res.status, detail);
     }
   }
 }

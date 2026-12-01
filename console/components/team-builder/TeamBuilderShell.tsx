@@ -28,9 +28,16 @@
 // narrow-width collapse and prefers-reduced-motion already ship with the
 // Hierarchy styles (globals.css, ISI-8025 slice A).
 
-import { useEffect, useState, type KeyboardEvent } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useState,
+  type KeyboardEvent,
+} from "react";
 
 import { AgentsTeamWorkspace } from "@/components/agents/roster/AgentsTeamWorkspace";
+import type { AgentRoleContextEntry } from "@/components/agents/roster/RosterRail";
 import {
   RosterError,
   RosterLoading,
@@ -38,15 +45,27 @@ import {
 import { loadRoster } from "@/lib/agents/roster";
 import { HierarchyView } from "./HierarchyView";
 import { ProcessesView } from "./ProcessesView";
-import { SaveGate, type SaveGateFixTab } from "./SaveGate";
+import {
+  FIX_TAB_BY_SERVER_RULE,
+  SaveGate,
+  type SaveGateFixTab,
+} from "./SaveGate";
 import { TemplatesView } from "./TemplatesView";
-import { saveTeamBuilderRoles } from "@/lib/team-builder/bff";
+import {
+  saveTeamBuilderRoles,
+  TeamBuilderSaveError,
+} from "@/lib/team-builder/bff";
 import {
   mapRosterToTeamBuilder,
   type TeamBuilderProjection,
   type TeamBuilderSourceRole,
 } from "@/lib/team-builder/bff";
-import type { TeamProcessStep } from "@/lib/team-builder";
+import {
+  deriveTeamBuilderState,
+  parseSaveRejection,
+  type SaveRejection,
+  type TeamProcessStep,
+} from "@/lib/team-builder";
 
 const TABS = [
   { id: "hierarchy", label: "Hierarchy", icon: "🗂" },
@@ -58,6 +77,17 @@ const TABS = [
 export type TeamBuilderTabId = (typeof TABS)[number]["id"];
 
 const TAB_ORDER: readonly TeamBuilderTabId[] = TABS.map((tab) => tab.id);
+
+/**
+ * The build map (ISI-8075, redlines ISI-8073 Rev 2): 1 Hierarchy -> 2
+ * Processes (optional) -> 3 Save. A map, not a wizard — every tab stays
+ * clickable at all times; the strip only says where you are.
+ */
+const BUILD_STEPS = [
+  { n: 1, label: "Hierarchy" },
+  { n: 2, label: "Processes (optional)" },
+  { n: 3, label: "Save" },
+] as const;
 
 export interface TeamBuilderShellProps {
   /** Admin cross-squad selector (the ?team= act-as-team seam); tenants omit it. */
@@ -81,6 +111,10 @@ export function TeamBuilderShell({
   const [saveState, setSaveState] = useState<"idle" | "saving" | "error">(
     "idle",
   );
+  /** Parsed server rejection for the failed Save (ISI-8075). */
+  const [saveRejection, setSaveRejection] = useState<SaveRejection | null>(
+    null,
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -101,6 +135,35 @@ export function TeamBuilderShell({
       });
     return () => controller.abort();
   }, [team, nonce]);
+
+  /** Role name/ref -> engine role id (Fix jumps resolve server-named nodes). */
+  const roleIdByName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const role of projection?.roles ?? []) {
+      map.set(role.name, role.id);
+      if (role.ref) map.set(role.ref, role.id);
+    }
+    return map;
+  }, [projection]);
+
+  /**
+   * Role-bridge context for the Agents tab rows (ISI-8075, redlines Rev 2):
+   * each role's manager + whether it is in the reporting tree, derived by
+   * the shared engine — never re-implemented here.
+   */
+  const agentRoleContext = useMemo<AgentRoleContextEntry[] | undefined>(() => {
+    if (projection == null) return undefined;
+    const state = deriveTeamBuilderState(projection.roles);
+    const unparented = new Set(state.unparented);
+    return projection.roles.map((role) => {
+      const manager = state.managerOf(role);
+      return {
+        roleName: role.name,
+        managerName: manager?.name ?? null,
+        inTree: !unparented.has(role.id),
+      };
+    });
+  }, [projection]);
 
   /** Reparent into the local projection — the engine re-derives the rail + tray. */
   const onSetManager = (roleId: string, managerId: string | null) => {
@@ -136,6 +199,7 @@ export function TeamBuilderShell({
   const onSaveTeam = async () => {
     if (projection == null) return;
     setSaveState("saving");
+    setSaveRejection(null);
     try {
       await saveTeamBuilderRoles(projection.roles, team);
       setSaveState("idle");
@@ -144,14 +208,21 @@ export function TeamBuilderShell({
     } catch (e: unknown) {
       setSaveState("error");
       console.error("team builder save failed", e);
+      // ISI-8075: parse the server's own rejection (the webhook's
+      // field.ErrorList, including the server-only rules the client gate
+      // cannot see) into the guided banner below.
+      const detail =
+        e instanceof TeamBuilderSaveError
+          ? e.detail
+          : e instanceof Error
+            ? e.message
+            : String(e);
+      setSaveRejection(parseSaveRejection(detail));
     }
   };
 
-  /** Jump from a gate violation to the offending node (tab switch + focus). */
-  const onFixFromGate = (roleId: string, tab: SaveGateFixTab) => {
-    setSaveGateOpen(false);
-    setActiveTab(tab);
-    // Focus the offending node once the target panel has rendered.
+  /** Focus a role node once the target panel has rendered (shared jump). */
+  const focusRoleNode = (roleId: string) => {
     window.setTimeout(() => {
       const node =
         document.getElementById("team-builder-role-" + roleId) ??
@@ -162,6 +233,23 @@ export function TeamBuilderShell({
       node?.focus();
     }, 0);
   };
+
+  /** Jump from a gate violation or banner row to the offending node. */
+  const onFixFromGate = (roleId: string, tab: SaveGateFixTab) => {
+    setSaveGateOpen(false);
+    setActiveTab(tab);
+    focusRoleNode(roleId);
+  };
+
+  /** Jump from an Agents-tab row to its role card in the tree (ISI-8075). */
+  const onViewInTree = (roleName: string) => {
+    const roleId = roleIdByName.get(roleName);
+    setActiveTab("hierarchy");
+    if (roleId != null) focusRoleNode(roleId);
+  };
+
+  // The build map's current step: Hierarchy -> Processes/Agents -> Save.
+  const currentStep = saveGateOpen ? 3 : activeTab === "hierarchy" ? 1 : 2;
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const current = TAB_ORDER.indexOf(activeTab);
@@ -213,6 +301,41 @@ export function TeamBuilderShell({
         })}
       </div>
 
+      {/* ISI-8075 (redlines ISI-8073 Rev 2): the build map + the shared
+          mental-model header — one spine across all four tabs. */}
+      <div className="team-builder__spine">
+        <ol className="team-builder__steps" aria-label="Team Builder map">
+          {BUILD_STEPS.map((step, index) => (
+            <Fragment key={step.n}>
+              {index > 0 && (
+                <li className="team-builder__step-sep" aria-hidden="true">
+                  →
+                </li>
+              )}
+              <li
+                className={
+                  "team-builder__step" +
+                  (step.n === currentStep
+                    ? " team-builder__step--current"
+                    : "") +
+                  (step.n < currentStep ? " team-builder__step--done" : "")
+                }
+                aria-current={step.n === currentStep ? "step" : undefined}
+              >
+                <span className="team-builder__step-num" aria-hidden="true">
+                  {step.n < currentStep ? "✓" : String(step.n)}
+                </span>
+                <span className="team-builder__step-label">{step.label}</span>
+              </li>
+            </Fragment>
+          ))}
+        </ol>
+        <p className="team-builder__mental-model">
+          Roles define the org and its processes; Agents are the people and bots
+          that fill each role.
+        </p>
+      </div>
+
       {loadState === "ok" && projection != null && (
         <div className="team-builder__savebar">
           <button
@@ -223,13 +346,78 @@ export function TeamBuilderShell({
             <span aria-hidden="true">💾</span> Save team…
           </button>
           {saveState === "saving" && <span role="status">Saving…</span>}
-          {saveState === "error" && (
-            <span role="alert">
-              Save failed — the server rejected the team; fix the rules and
-              retry.
-            </span>
-          )}
         </div>
+      )}
+      {/*
+        ISI-8075 (redlines ISI-8073 Rev 2): the structured save-failure
+        banner. The client gate checks 3 invariants; the backend webhook
+        enforces 5 + the flat-team case — this banner reports the server's
+        own rejection, one guided row per failed rule, and never
+        re-implements the rules client-side.
+      */}
+      {saveState === "error" && saveRejection != null && projection != null && (
+        <section
+          className="team-builder__save-failure"
+          role="alert"
+          aria-label="Save rejected by the server"
+        >
+          <p className="team-builder__save-failure-head">
+            <span aria-hidden="true">⚠</span> Save rejected — the server
+            enforced {saveRejection.rows.length} rule
+            {saveRejection.rows.length === 1 ? "" : "s"} the pre-flight gate
+            cannot see:
+          </p>
+          <ul className="team-builder__save-failure-rows">
+            {saveRejection.rows.map((row, index) => {
+              const roleId =
+                row.node != null ? roleIdByName.get(row.node) : undefined;
+              return (
+                <li
+                  key={row.ruleId + "-" + String(index)}
+                  className="team-builder__save-failure-row"
+                >
+                  <span className="team-builder__save-failure-rule">
+                    {row.rule != null ? "Rule " + row.rule + " · " : ""}
+                    {row.ruleText}
+                  </span>
+                  {row.node != null && (
+                    <span className="team-builder__save-failure-node">
+                      Offending node: <strong>{row.node}</strong>
+                      {row.context != null && (
+                        <span className="team-builder__save-failure-context">
+                          {" "}
+                          ({row.context})
+                        </span>
+                      )}
+                    </span>
+                  )}
+                  {roleId != null && (
+                    <button
+                      type="button"
+                      className="team-builder__save-failure-fix"
+                      onClick={() =>
+                        onFixFromGate(
+                          roleId,
+                          FIX_TAB_BY_SERVER_RULE[row.ruleId],
+                        )
+                      }
+                    >
+                      Fix →
+                    </button>
+                  )}
+                  <span className="team-builder__save-failure-detail">
+                    {row.detail}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          {saveRejection.processesOptional && (
+            <p className="team-builder__save-failure-optional">
+              Processes are optional — that is not why this failed.
+            </p>
+          )}
+        </section>
       )}
       <div
         role="tabpanel"
@@ -259,6 +447,7 @@ export function TeamBuilderShell({
             <ProcessesView
               roles={projection.roles}
               onSetProcess={onSetProcess}
+              onGoToTab={(tab) => setActiveTab(tab)}
             />
           ))}
         {activeTab === "templates" &&
@@ -283,7 +472,13 @@ export function TeamBuilderShell({
               }
             />
           ))}
-        {activeTab === "agents" && <AgentsTeamWorkspace team={team} />}
+        {activeTab === "agents" && (
+          <AgentsTeamWorkspace
+            team={team}
+            roleContext={agentRoleContext}
+            onViewInTree={onViewInTree}
+          />
+        )}
       </div>
       {saveGateOpen && projection != null && (
         <SaveGate

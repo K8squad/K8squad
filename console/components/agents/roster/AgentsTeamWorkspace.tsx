@@ -17,7 +17,7 @@ import {
   type RosterSelection,
 } from "@/lib/agents/roster";
 import { NodeDetail } from "./NodeDetail";
-import { RosterRail } from "./RosterRail";
+import { RosterRail, type AgentRoleContextEntry } from "./RosterRail";
 import {
   DetailPlaceholder,
   RosterEmpty,
@@ -36,8 +36,24 @@ function isEmpty(roster: Roster): boolean {
   );
 }
 
-/** `team` is the admin cross-squad selector (the ?team= act-as-team seam); tenants omit it. */
-export function AgentsTeamWorkspace({ team }: { team?: string }) {
+export interface AgentsTeamWorkspaceProps {
+  /** Admin cross-squad selector (the ?team= act-as-team seam); tenants omit it. */
+  team?: string;
+  /**
+   * Role-bridge context (ISI-8075, redlines ISI-8073 Rev 2): supplied when
+   * this workspace renders as the Team Builder's Agents tab — agent rows
+   * gain their `{Role} · reports to {Manager}` line + View-in-tree jump.
+   */
+  roleContext?: AgentRoleContextEntry[];
+  /** Jump to a role's card in the Hierarchy tree (switches the shell tab). */
+  onViewInTree?: (roleName: string) => void;
+}
+
+export function AgentsTeamWorkspace({
+  team,
+  roleContext,
+  onViewInTree,
+}: AgentsTeamWorkspaceProps) {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [selection, setSelection] = useState<RosterSelection>(null);
   // `nonce` forces a reload on Retry — and after any inline-editor save — without threading the
@@ -75,6 +91,8 @@ export function AgentsTeamWorkspace({ team }: { team?: string }) {
         roster={state.roster}
         selection={selection}
         onSelect={setSelection}
+        roleContext={roleContext}
+        onViewInTree={onViewInTree}
       />
       <div className="roster-workspace__detail">
         {selection ? (

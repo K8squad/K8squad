@@ -6002,9 +6002,38 @@ a:hover {
   border-color: #fde68a;
 }
 .role-card__agent {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.role-card__agent-avatar {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: #eff6ff;
+  color: #2563eb;
+  border: 1px solid #bfdbfe;
+}
+.role-card__agent--filled .role-card__agent-name {
   color: #52525b;
   font-size: 13px;
-  margin-top: 2px;
+}
+/* ISI-8075: amber "No agent assigned" — informational, never a submit blocker. */
+.role-card__agent--empty .role-card__agent-avatar {
+  background: #fef3c7;
+  color: #b45309;
+  border-color: #fde68a;
+}
+.role-card__agent--empty .role-card__agent-name {
+  color: #b45309;
+  font-size: 12px;
 }
 .role-card__reports-note {
   color: #a1a1aa;
@@ -6650,6 +6679,219 @@ a:hover {
 @media (prefers-reduced-motion: reduce) {
   .team-processes,
   .team-processes * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* ===========================================================================
+   Team Builder usability refinements — ISI-8075 (redlines ISI-8073 Rev 2).
+   Same zinc system as the team-builder sections above: zinc neutrals, the
+   single #2563eb accent, 8px radius; amber #b45309 rides the informational
+   states (never color alone — icon + text + state everywhere).
+   =========================================================================== */
+
+/* ── The build map + shared mental-model header (one spine, all four tabs) ── */
+.team-builder__spine {
+  margin: 0 0 12px;
+}
+.team-builder__steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+}
+.team-builder__step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #e4e4e7;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  color: #71717a;
+  background: #fff;
+}
+.team-builder__step--current {
+  color: #2563eb;
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  font-weight: 600;
+}
+.team-builder__step--done {
+  color: #16a34a;
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+.team-builder__step-num {
+  font-weight: 700;
+}
+.team-builder__step-sep {
+  color: #a1a1aa;
+  list-style: none;
+}
+.team-builder__mental-model {
+  margin: 0;
+  font-size: 13px;
+  color: #52525b;
+}
+
+/* ── The structured save-failure banner (parses the webhook ErrorList) ── */
+.team-builder__save-failure {
+  border: 1px solid #fde68a;
+  background: #fef3c7;
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 0 0 14px;
+}
+.team-builder__save-failure-head {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #b45309;
+}
+.team-builder__save-failure-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.team-builder__save-failure-row {
+  background: #fff;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: #18181b;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+.team-builder__save-failure-rule {
+  font-weight: 600;
+}
+.team-builder__save-failure-node {
+  color: #18181b;
+}
+.team-builder__save-failure-context {
+  color: #71717a;
+}
+.team-builder__save-failure-fix {
+  font-size: 12px;
+  color: #2563eb;
+  background: none;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+.team-builder__save-failure-fix:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+.team-builder__save-failure-detail {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: #71717a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.team-builder__save-failure-optional {
+  margin: 8px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #b45309;
+}
+
+/* ── Processes optionality + guided empty states ── */
+.team-processes-wrap {
+  display: block;
+}
+.team-processes__optional-note {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: #52525b;
+  background: #f4f4f5;
+  border: 1px solid #e4e4e7;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.team-processes__empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.team-processes__empty-actions button {
+  font: inherit;
+  font-size: 13px;
+  color: #2563eb;
+  background: none;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.team-processes__empty-actions button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+.team-processes__empty-pipeline--guided {
+  border: 1px dashed #e4e4e7;
+  border-radius: 8px;
+  background: #fafafa;
+  padding: 12px 14px;
+  font-size: 13px;
+  color: #52525b;
+}
+.team-processes__empty-pipeline--guided p {
+  margin: 0 0 4px;
+}
+
+/* ── Agents tab: the role bridge (context line + View-in-tree jump) ── */
+.roster-rail__agent-row {
+  margin: 1px 0;
+}
+.roster-rail__agent-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 5px 26px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.roster-rail__agent-context--amber {
+  color: #b45309;
+}
+.roster-rail__role-chip--amber {
+  color: #b45309;
+  background: color-mix(in srgb, #b45309 14%, transparent);
+}
+.roster-rail__view-in-tree {
+  font: inherit;
+  font-size: 11px;
+  color: var(--ksq-run);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.roster-rail__view-in-tree:focus-visible {
+  outline: 2px solid var(--ksq-run);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .team-builder__spine,
+  .team-builder__spine *,
+  .team-builder__save-failure,
+  .team-builder__save-failure * {
     transition: none !important;
     animation: none !important;
   }

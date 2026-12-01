@@ -38,33 +38,100 @@ function CountBadge({ n }: { n: number }) {
   return <span className="roster-rail__count">({n})</span>;
 }
 
-/** An agent row: node icon, name, and the ·Role chip (the "group by role" facet in-tree). */
+/**
+ * Role-bridge context for one role (ISI-8075, redlines ISI-8073 Rev 2):
+ * what the Agents tab needs to say "{Role} · reports to {Manager}" and offer
+ * the View-in-tree jump. Derived by the Team Builder shell from the shared
+ * engine — the rail stays presentational.
+ */
+export interface AgentRoleContextEntry {
+  /** Role name as agents reference it (agent.role). */
+  roleName: string;
+  /** Manager display name; null when the role is the CEO root. */
+  managerName: string | null;
+  /** False when the role is not part of the reporting tree. */
+  inTree: boolean;
+}
+
+interface AgentRowProps {
+  agent: RosterAgent;
+  selected: boolean;
+  onSelect: () => void;
+  /** Bridge context for this agent's role, when the shell supplied it. */
+  roleContext?: AgentRoleContextEntry;
+  /** Jump to this role's card in the Hierarchy tree. */
+  onViewInTree?: (roleName: string) => void;
+}
+
+/**
+ * An agent row: node icon, name, the ·Role chip, and (ISI-8075) the
+ * `{Role} · reports to {Manager}` context line + View-in-tree jump. Amber
+ * states: no role, or a role not in the reporting tree.
+ */
 function AgentRow({
   agent,
   selected,
   onSelect,
-}: {
-  agent: RosterAgent;
-  selected: boolean;
-  onSelect: () => void;
-}) {
+  roleContext,
+  onViewInTree,
+}: AgentRowProps) {
+  const chipAmber =
+    agent.role == null || roleContext == null || !roleContext.inTree;
+  const contextText =
+    agent.role == null
+      ? "No role assigned"
+      : roleContext == null
+        ? `${agent.role} · role not in this team`
+        : roleContext.inTree
+          ? roleContext.managerName != null
+            ? `${agent.role} · reports to ${roleContext.managerName}`
+            : `${agent.role} · CEO root`
+          : `${agent.role} · not in the reporting tree`;
+  const contextAmber =
+    agent.role == null || roleContext == null || !roleContext.inTree;
   return (
-    <button
-      type="button"
-      className={`roster-rail__row roster-rail__row--agent${selected ? " is-selected" : ""}`}
-      aria-current={selected ? "true" : undefined}
-      onClick={onSelect}
-    >
-      <span className="roster-rail__icon" aria-hidden="true">
-        {ICON.agent}
-      </span>
-      <span className="roster-rail__label">{agent.name}</span>
-      {agent.role ? (
-        <span className="roster-rail__role-chip" title={`Role: ${agent.role}`}>
-          ·{agent.role}
+    <div className="roster-rail__agent-row">
+      <button
+        type="button"
+        className={`roster-rail__row roster-rail__row--agent${selected ? " is-selected" : ""}`}
+        aria-current={selected ? "true" : undefined}
+        onClick={onSelect}
+      >
+        <span className="roster-rail__icon" aria-hidden="true">
+          {ICON.agent}
         </span>
-      ) : null}
-    </button>
+        <span className="roster-rail__label">{agent.name}</span>
+        {agent.role ? (
+          <span
+            className={`roster-rail__role-chip${chipAmber ? " roster-rail__role-chip--amber" : ""}`}
+            title={`Role: ${agent.role}`}
+          >
+            ·{agent.role}
+          </span>
+        ) : (
+          <span
+            className="roster-rail__role-chip roster-rail__role-chip--amber"
+            title="No role assigned"
+          >
+            ·No role
+          </span>
+        )}
+      </button>
+      <div
+        className={`roster-rail__agent-context${contextAmber ? " roster-rail__agent-context--amber" : ""}`}
+      >
+        <span>{contextText}</span>
+        {roleContext != null && onViewInTree != null && (
+          <button
+            type="button"
+            className="roster-rail__view-in-tree"
+            onClick={() => onViewInTree(roleContext.roleName)}
+          >
+            View in tree →
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -72,10 +139,15 @@ function TeamGroup({
   team,
   sel,
   onSelect,
+  roleContextByRole,
+  onViewInTree,
 }: {
   team: RosterTeam;
   sel: RosterSelection;
   onSelect: (s: RosterSelection) => void;
+  /** Role name -> bridge context (ISI-8075), when the shell supplied it. */
+  roleContextByRole?: Map<string, AgentRoleContextEntry>;
+  onViewInTree?: (roleName: string) => void;
 }) {
   const [open, setOpen] = useState(true);
   const teamSelected = isSelected(sel, team);
@@ -113,6 +185,10 @@ function TeamGroup({
                   agent={a}
                   selected={isSelected(sel, a)}
                   onSelect={() => onSelect({ kind: "agent", id: a.id })}
+                  roleContext={
+                    a.role != null ? roleContextByRole?.get(a.role) : undefined
+                  }
+                  onViewInTree={onViewInTree}
                 />
               </li>
             ))
@@ -160,14 +236,27 @@ export function RosterRail({
   roster,
   selection,
   onSelect,
+  roleContext,
+  onViewInTree,
 }: {
   roster: Roster;
   selection: RosterSelection;
   onSelect: (s: RosterSelection) => void;
+  /**
+   * Role-bridge context (ISI-8075, redlines ISI-8073 Rev 2): supplied by the
+   * Team Builder shell when the rail renders as the Agents tab — each agent
+   * row gains its `{Role} · reports to {Manager}` line + View-in-tree jump.
+   */
+  roleContext?: AgentRoleContextEntry[];
+  onViewInTree?: (roleName: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const view = useMemo(() => filterRoster(roster, query), [roster, query]);
   const orgDefaultSelected = isSelected(selection, roster.orgDefault);
+  const roleContextByRole = useMemo(() => {
+    if (roleContext == null) return undefined;
+    return new Map(roleContext.map((entry) => [entry.roleName, entry]));
+  }, [roleContext]);
 
   return (
     <nav className="roster-rail" aria-label="Agents, teams, roles and skills">
@@ -192,6 +281,8 @@ export function RosterRail({
                 team={t}
                 sel={selection}
                 onSelect={onSelect}
+                roleContextByRole={roleContextByRole}
+                onViewInTree={onViewInTree}
               />
             ))
           ) : (
