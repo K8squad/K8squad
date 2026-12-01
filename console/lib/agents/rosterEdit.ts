@@ -220,6 +220,23 @@ function agentBase(detail: AgentDetailWire): Record<string, unknown> {
   };
 }
 
+/**
+ * Agent → Role rebind commit (ISI-8082, redlines ISI-8073 Rev 2.2 A): sets
+ * the agent↔role binding edge — Agent.spec.roleRef — the edge the Agents-tab
+ * role picker writes and the Hierarchy projection reads. Sends ONLY the
+ * required identity base plus the new roleRef; the field-scoped merge
+ * (ISI-5359) carries every other live spec field through untouched. The
+ * apiserver + its GuardAgentRole webhook validate server-side (ADR-0033 D3).
+ */
+export function agentRolePut(
+  detail: AgentDetailWire,
+  roleName: string,
+): Record<string, unknown> {
+  const body = agentBase(detail);
+  body.roleRef = { name: roleName };
+  return body;
+}
+
 export interface RoleModelEdit {
   /** "" ⇒ clear the role-tier pin (JSON-null delete ⇒ inherit the org default). */
   model: string;

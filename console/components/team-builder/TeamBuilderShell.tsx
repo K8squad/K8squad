@@ -8,20 +8,34 @@
 //   spine tree, invariant rail, unparented tray, Change-manager reparenting.
 //   Reparenting edits the local projection (the rail + tray re-derive live);
 //   persistence rides the squad BFF merge-PUT with the Save gate in slice C.
+//   ISI-8082 (redlines Rev 2.2 A): the chart is a live PROJECTION of the
+//   agent→role assignment — agents render in their role's slots, unfilled
+//   roles are ghost slots.
 // - Processes  — the engine-driven per-manager pipeline editor (ProcessesView,
 //   ISI-8026 slice B): manager list, ordered stage cards with owner roleRef
 //   dropdowns (drag handle + move-up/move-down), inline owner validation
 //   (green / amber advisory / red blocks Save) and the right-rail explainer.
 //   Edits update the local projection; persistence rides the squad BFF
-//   merge-PUT with the Save gate in slice C.
+//   merge-PUT with the Save gate in slice C. ISI-8082 (Rev 2.2 B): rows read
+//   "{n} {Stage} → executed by: {Role} ▾".
 // - Templates  — staged placeholder (slice C: templates + Save gate).
-// - Agents     — the shipped AgentsTeamWorkspace roster surface (ISI-5362),
-//   unchanged: the flat /agents-team list becomes this tab, per the brief.
+// - Agents     — the shipped AgentsTeamWorkspace roster surface (ISI-5362):
+//   the flat /agents-team list became this tab. ISI-8082 (Rev 2.2 A): it now
+//   renders the shell's roster — the SAME assignment dataset the Hierarchy
+//   projects — and each row's role chip becomes the Role picker writing
+//   Agent.spec.roleRef through the field-scoped compose merge-PUT.
 //
 // Roles load through the roster client (loadRoster — the same four fleet LIST
 // reads the workspace performs) and map into the engine types through
 // lib/team-builder/bff (the BFF mapping seam; Role.spec.reportsTo/process[]
 // arrive through it the moment a read exposes them).
+//
+// ISI-8082 (redlines ISI-8073 Rev 2.1 items 8–9): the one-sentence header is
+// now the RELATIONAL STRIP (Project → Team → Role ⟨hierarchy + process⟩ ←
+// Agent, the Role the pivot) shown on every tab, and a per-project SCOPE BAR
+// (Editing · Project ▾ › Team ▾ — templates & saves scoped to the team) sits
+// at the top of the builder. The write scope stays the single authoritative
+// ?team= act-as-team selector.
 //
 // A11y (brief, accessibility section): icon+text labels — never color alone;
 // real tablist/tab/tabpanel roles with aria-selected and arrow-key navigation;
@@ -37,12 +51,28 @@ import {
 } from "react";
 
 import { AgentsTeamWorkspace } from "@/components/agents/roster/AgentsTeamWorkspace";
-import type { AgentRoleContextEntry } from "@/components/agents/roster/RosterRail";
+import type {
+  AgentRoleContextEntry,
+  RoleWriteState,
+} from "@/components/agents/roster/RosterRail";
 import {
   RosterError,
   RosterLoading,
 } from "@/components/agents/roster/StateViews";
-import { loadRoster } from "@/lib/agents/roster";
+import { loadRoster, type Roster, type RosterAgent } from "@/lib/agents/roster";
+import {
+  agentRolePut,
+  fetchAgentDetail,
+  putCompose,
+  RosterEditError,
+} from "@/lib/agents/rosterEdit";
+import {
+  loadScopeOptions,
+  projectsForTeam,
+  teamUidForProject,
+  type ProjectListEntryWire,
+  type ScopeOptions,
+} from "@/lib/team-builder/scope";
 import { HierarchyView } from "./HierarchyView";
 import { ProcessesView } from "./ProcessesView";
 import {
@@ -93,16 +123,29 @@ export interface TeamBuilderShellProps {
   /** Admin cross-squad selector (the ?team= act-as-team seam); tenants omit it. */
   team?: string;
   initialTab?: TeamBuilderTabId;
+  /**
+   * Whether the viewer may steer the scope (ISI-8082, Rev 2.1 item 9): a
+   * fleet admin gets the Project ▾ › Team ▾ pickers; a tenant's scope is
+   * resolved server-side and renders read-only.
+   */
+  isAdmin?: boolean;
 }
 
 export function TeamBuilderShell({
   team,
   initialTab = "hierarchy",
+  isAdmin = false,
 }: TeamBuilderShellProps) {
   const [activeTab, setActiveTab] = useState<TeamBuilderTabId>(initialTab);
   const [projection, setProjection] = useState<TeamBuilderProjection | null>(
     null,
   );
+  /**
+   * The raw roster (ISI-8082, Rev 2.2 A): the ONE assignment dataset. The
+   * projection derives from it; the Agents tab renders it directly — two
+   * views of one dataset, by construction.
+   */
+  const [rosterState, setRosterState] = useState<Roster | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "error" | "ok">(
     "loading",
   );
@@ -116,14 +159,43 @@ export function TeamBuilderShell({
     null,
   );
 
+  // ── Scope bar state (ISI-8082, Rev 2.1 item 9) ──────────────────────────
+  /** The selected team's UID (the ?team= act-as-team write scope). */
+  const [selectedTeamUid, setSelectedTeamUid] = useState<string | undefined>(
+    team,
+  );
+  /** The selected project (display context; implies a team when it has one). */
+  const [selectedProject, setSelectedProject] = useState<string | undefined>(
+    undefined,
+  );
+  /** Scope options (teams + projects), loaded once; null until resolved. */
+  const [scopeOptions, setScopeOptions] = useState<ScopeOptions | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadScopeOptions(controller.signal).then((options) => {
+      if (!controller.signal.aborted) setScopeOptions(options);
+    });
+    return () => controller.abort();
+  }, []);
+
+  /**
+   * The effective write scope: admins steer it through the scope bar
+   * (?team= act-as-team, resolved by Team UID server-side); tenants' scope
+   * is authoritative server-side and stays undefined here.
+   */
+  const effectiveTeam = isAdmin ? selectedTeamUid : undefined;
+
   useEffect(() => {
     const controller = new AbortController();
     setLoadState("loading");
     setProjection(null);
-    loadRoster(controller.signal, team)
+    setRosterState(null);
+    loadRoster(controller.signal, effectiveTeam)
       .then((roster) => {
         const roles: TeamBuilderSourceRole[] = roster.roles;
         const agents = roster.teams.flatMap((t) => t.agents);
+        setRosterState(roster);
         setProjection(mapRosterToTeamBuilder(roles, agents));
         setLoadState("ok");
       })
@@ -134,7 +206,7 @@ export function TeamBuilderShell({
         console.error("team builder roster load failed", e);
       });
     return () => controller.abort();
-  }, [team, nonce]);
+  }, [effectiveTeam, nonce]);
 
   /** Role name/ref -> engine role id (Fix jumps resolve server-named nodes). */
   const roleIdByName = useMemo(() => {
@@ -164,6 +236,51 @@ export function TeamBuilderShell({
       };
     });
   }, [projection]);
+
+  // ── Role-picker write path (ISI-8082, Rev 2.2 A) ────────────────────────
+  /**
+   * Live write-state for the picker: saving (picker disabled) or error
+   * (amber message on the row). On success the nonce reload re-derives BOTH
+   * tabs from one fresh dataset.
+   */
+  const [roleWrite, setRoleWrite] = useState<RoleWriteState | null>(null);
+
+  /**
+   * Rebind an agent to a role (Agent.spec.roleRef): hydrate the full
+   * authoring spec (the required round-trip base), send ONLY the new
+   * roleRef through the field-scoped compose merge-PUT (ISI-5359), then
+   * reload the one dataset. GuardAgentRole (ADR-0033 D3) validates
+   * server-side.
+   */
+  const onSetAgentRole = (agent: RosterAgent, roleName: string) => {
+    if (!roleName) return; // the "— pick —" placeholder never commits
+    setRoleWrite({ agentId: agent.id, phase: "saving" });
+    const controller = new AbortController();
+    fetchAgentDetail(agent.name, controller.signal, effectiveTeam)
+      .then((detail) =>
+        putCompose(
+          "agents",
+          agent.name,
+          agentRolePut(detail, roleName),
+          effectiveTeam,
+        ),
+      )
+      .then(() => {
+        setRoleWrite(null);
+        setNonce((n) => n + 1); // one fresh read feeds Agents + Hierarchy
+      })
+      .catch((e: unknown) => {
+        if (controller.signal.aborted) return;
+        setRoleWrite({
+          agentId: agent.id,
+          phase: "error",
+          message:
+            e instanceof RosterEditError
+              ? e.message
+              : "Role change failed — nothing was written.",
+        });
+      });
+  };
 
   /** Reparent into the local projection — the engine re-derives the rail + tray. */
   const onSetManager = (roleId: string, managerId: string | null) => {
@@ -201,7 +318,7 @@ export function TeamBuilderShell({
     setSaveState("saving");
     setSaveRejection(null);
     try {
-      await saveTeamBuilderRoles(projection.roles, team);
+      await saveTeamBuilderRoles(projection.roles, effectiveTeam);
       setSaveState("idle");
       setSaveGateOpen(false);
       setNonce((n) => n + 1); // re-read the roster after the merge lands
@@ -251,6 +368,41 @@ export function TeamBuilderShell({
   // The build map's current step: Hierarchy -> Processes/Agents -> Save.
   const currentStep = saveGateOpen ? 3 : activeTab === "hierarchy" ? 1 : 2;
 
+  // ── Scope-bar derivations (ISI-8082, Rev 2.1 item 9) ────────────────────
+  /** Projects offered in the Project picker (team-filtered once a team is picked). */
+  const projectOptions: ProjectListEntryWire[] = useMemo(() => {
+    if (scopeOptions == null) return [];
+    if (!isAdmin || selectedTeamUid == null) return scopeOptions.projects;
+    return projectsForTeam(scopeOptions.projects, selectedTeamUid).length > 0
+      ? projectsForTeam(scopeOptions.projects, selectedTeamUid)
+      : scopeOptions.projects;
+  }, [scopeOptions, isAdmin, selectedTeamUid]);
+
+  /** The team's display name for the read-only rail. */
+  const teamName = useMemo(() => {
+    if (scopeOptions == null) return undefined;
+    return scopeOptions.teams.find((t) => t.uid === effectiveTeam)?.name;
+  }, [scopeOptions, effectiveTeam]);
+
+  const onPickProject = (projectName: string) => {
+    setSelectedProject(projectName || undefined);
+    const implied = teamUidForProject(
+      scopeOptions?.projects ?? [],
+      projectName,
+    );
+    if (implied) setSelectedTeamUid(implied);
+  };
+
+  const onPickTeam = (teamUid: string) => {
+    setSelectedTeamUid(teamUid || undefined);
+    // A project outside the newly-picked team no longer describes the scope.
+    const belongs =
+      selectedProject != null &&
+      teamUidForProject(scopeOptions?.projects ?? [], selectedProject) ===
+        (teamUid || undefined);
+    if (!belongs) setSelectedProject(undefined);
+  };
+
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const current = TAB_ORDER.indexOf(activeTab);
     let next: number | null = null;
@@ -269,6 +421,61 @@ export function TeamBuilderShell({
 
   return (
     <div className="team-builder">
+      {/*
+        ISI-8082 (redlines ISI-8073 Rev 2.1 item 9): the per-project scope
+        bar. Editing · Project ▾ › Team ▾ — templates & saves are scoped to
+        this team. Admins steer; tenants read their server-resolved scope.
+      */}
+      <div className="team-builder__scopebar" aria-label="Editing scope">
+        <span className="team-builder__scope-editing">Editing</span>
+        <label className="team-builder__scope-field">
+          <span className="team-builder__scope-field-label">Project:</span>
+          <select
+            className="team-builder__scope-select"
+            value={selectedProject ?? ""}
+            aria-label="Project scope"
+            onChange={(event) => onPickProject(event.target.value)}
+          >
+            <option value="">—</option>
+            {(isAdmin ? projectOptions : (scopeOptions?.projects ?? [])).map(
+              (p) => (
+                <option key={p.name} value={p.name}>
+                  {p.name}
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+        <span className="team-builder__scope-sep" aria-hidden="true">
+          ›
+        </span>
+        <label className="team-builder__scope-field">
+          <span className="team-builder__scope-field-label">Team:</span>
+          {isAdmin ? (
+            <select
+              className="team-builder__scope-select"
+              value={selectedTeamUid ?? ""}
+              aria-label="Team scope"
+              onChange={(event) => onPickTeam(event.target.value)}
+            >
+              <option value="">—</option>
+              {(scopeOptions?.teams ?? []).map((t) => (
+                <option key={t.uid} value={t.uid}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="team-builder__scope-value">
+              {teamName ?? scopeOptions?.teams[0]?.name ?? "—"}
+            </span>
+          )}
+        </label>
+        <span className="team-builder__scope-note">
+          Templates &amp; saves are scoped to this team.
+        </span>
+      </div>
+
       <div
         className="team-builder__tabs"
         role="tablist"
@@ -301,8 +508,9 @@ export function TeamBuilderShell({
         })}
       </div>
 
-      {/* ISI-8075 (redlines ISI-8073 Rev 2): the build map + the shared
-          mental-model header — one spine across all four tabs. */}
+      {/* ISI-8075 (redlines ISI-8073 Rev 2): the build map. ISI-8082
+          (redlines Rev 2.1 item 8): the one-sentence header is now the
+          RELATIONAL STRIP — one spine across all four tabs. */}
       <div className="team-builder__spine">
         <ol className="team-builder__steps" aria-label="Team Builder map">
           {BUILD_STEPS.map((step, index) => (
@@ -330,9 +538,39 @@ export function TeamBuilderShell({
             </Fragment>
           ))}
         </ol>
-        <p className="team-builder__mental-model">
-          Roles define the org and its processes; Agents are the people and bots
-          that fill each role.
+        {/*
+          The relational model strip (Rev 2.1 item 8): entity chips with the
+          redline sub-labels, arrows between, the pivot subline under it.
+        */}
+        <p
+          className="team-builder__relational"
+          aria-label="Relational model: Project scopes a Team, the Team holds Roles with hierarchy and process, Agents fill roles"
+        >
+          <span className="rel-entity">
+            Project<span className="rel-entity-sub">scopes</span>
+          </span>
+          <span className="rel-arrow" aria-hidden="true">
+            →
+          </span>
+          <span className="rel-entity">
+            Team<span className="rel-entity-sub">roles in a tree</span>
+          </span>
+          <span className="rel-arrow" aria-hidden="true">
+            →
+          </span>
+          <span className="rel-entity">
+            Role<span className="rel-entity-sub">hierarchy + process</span>
+          </span>
+          <span className="rel-arrow" aria-hidden="true">
+            ←
+          </span>
+          <span className="rel-entity">
+            Agent<span className="rel-entity-sub">fills a role</span>
+          </span>
+        </p>
+        <p className="team-builder__relational-sub">
+          The Role is the pivot — agents plug into roles; roles don&apos;t
+          dissolve into agents.
         </p>
       </div>
 
@@ -433,7 +671,7 @@ export function TeamBuilderShell({
           ) : (
             <HierarchyView
               roles={projection.roles}
-              agentNamesByRole={projection.agentNamesByRole}
+              agentsByRole={projection.agentsByRole}
               skillsByRole={projection.skillsByRole}
               onSetManager={onSetManager}
             />
@@ -464,6 +702,7 @@ export function TeamBuilderShell({
                     ? {
                         ...p,
                         roles: templateRoles,
+                        agentsByRole: {},
                         agentNamesByRole: {},
                         skillsByRole: {},
                       }
@@ -474,7 +713,12 @@ export function TeamBuilderShell({
           ))}
         {activeTab === "agents" && (
           <AgentsTeamWorkspace
-            team={team}
+            key={effectiveTeam ?? "scope-default"}
+            team={effectiveTeam}
+            roster={rosterState ?? undefined}
+            onRosterChanged={() => setNonce((n) => n + 1)}
+            onSetAgentRole={onSetAgentRole}
+            roleWrite={roleWrite ?? undefined}
             roleContext={agentRoleContext}
             onViewInTree={onViewInTree}
           />
@@ -489,27 +733,5 @@ export function TeamBuilderShell({
         />
       )}
     </div>
-  );
-}
-
-function TeamBuilderSlicePlaceholder({
-  title,
-  slice,
-  description,
-}: {
-  title: string;
-  slice: string;
-  description: string;
-}) {
-  return (
-    <section
-      className="team-builder__placeholder"
-      aria-label={title + " (staged for " + slice + ")"}
-    >
-      <h2>
-        <span aria-hidden="true">🚧</span> {title} — coming with {slice}
-      </h2>
-      <p>{description}</p>
-    </section>
   );
 }

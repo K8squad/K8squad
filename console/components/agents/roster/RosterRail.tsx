@@ -12,6 +12,13 @@
 // Pure presentational + selection: it owns the open/closed disclosure state and emits selection
 // up; it reads nothing and writes nothing. A filter box narrows the tree via the pure filterRoster
 // (lib/agents/roster). Node-type icons + count badges make the hierarchy legible at a glance.
+//
+// ISI-8082 (redlines ISI-8073 Rev 2.2 A): when the Team Builder shell supplies
+// the write path, each agent row's role chip becomes the ROLE PICKER
+// ("Role: {role} ▾"; unassigned "Role: — pick —" in amber) — the primary
+// assignment action the whole surface pivots on. The rail stays
+// presentational: the picker reports through onSetAgentRole, the shell owns
+// the agent-spec merge-PUT.
 
 import { useMemo, useState } from "react";
 
@@ -53,6 +60,20 @@ export interface AgentRoleContextEntry {
   inTree: boolean;
 }
 
+/**
+ * State of an in-flight role-picker write (ISI-8082, Rev 2.2 A): the shell
+ * owns the write; the rail renders the honest ladder — disabled picker while
+ * saving, amber error message on rejection.
+ */
+export interface RoleWriteState {
+  /** Roster agent id the write targets. */
+  agentId: string;
+  /** saving | error. */
+  phase: "saving" | "error";
+  /** Human-readable failure copy (error phase). */
+  message?: string;
+}
+
 interface AgentRowProps {
   agent: RosterAgent;
   selected: boolean;
@@ -61,12 +82,22 @@ interface AgentRowProps {
   roleContext?: AgentRoleContextEntry;
   /** Jump to this role's card in the Hierarchy tree. */
   onViewInTree?: (roleName: string) => void;
+  /**
+   * Role-picker write path (ISI-8082, Rev 2.2 A): present when the row
+   * renders inside the Team Builder — the picker replaces the static chip.
+   */
+  onSetAgentRole?: (agent: RosterAgent, roleName: string) => void;
+  /** Role options for the picker (the roster's role names). */
+  roleOptions?: string[];
+  /** In-flight/error write state for THIS agent, when any. */
+  roleWrite?: RoleWriteState;
 }
 
 /**
- * An agent row: node icon, name, the ·Role chip, and (ISI-8075) the
- * `{Role} · reports to {Manager}` context line + View-in-tree jump. Amber
- * states: no role, or a role not in the reporting tree.
+ * An agent row: node icon, name, the role surface — the ROLE PICKER when the
+ * write path is supplied (ISI-8082 Rev 2.2 A), else the static ·Role chip —
+ * and the `{Role} · reports to {Manager}` context line + View-in-tree jump
+ * (ISI-8075). Amber states: no role, or a role not in the reporting tree.
  */
 function AgentRow({
   agent,
@@ -74,21 +105,26 @@ function AgentRow({
   onSelect,
   roleContext,
   onViewInTree,
+  onSetAgentRole,
+  roleOptions,
+  roleWrite,
 }: AgentRowProps) {
-  const chipAmber =
-    agent.role == null || roleContext == null || !roleContext.inTree;
-  const contextText =
-    agent.role == null
-      ? "No role assigned"
-      : roleContext == null
-        ? `${agent.role} · role not in this team`
-        : roleContext.inTree
-          ? roleContext.managerName != null
-            ? `${agent.role} · reports to ${roleContext.managerName}`
-            : `${agent.role} · CEO root`
-          : `${agent.role} · not in the reporting tree`;
-  const contextAmber =
-    agent.role == null || roleContext == null || !roleContext.inTree;
+  const hasRole = agent.role != null;
+  const roleKnown =
+    hasRole && (roleOptions?.includes(agent.role ?? "") ?? false);
+  const chipAmber = !hasRole || roleContext == null || !roleContext.inTree;
+  const contextText = !hasRole
+    ? "No role assigned"
+    : roleContext == null
+      ? `${agent.role} · role not in this team`
+      : roleContext.inTree
+        ? roleContext.managerName != null
+          ? `${agent.role} · reports to ${roleContext.managerName}`
+          : `${agent.role} · CEO root`
+        : `${agent.role} · not in the reporting tree`;
+  const contextAmber = !hasRole || roleContext == null || !roleContext.inTree;
+  const pickerAmber = !hasRole || !roleKnown;
+  const writing = roleWrite?.phase === "saving";
   return (
     <div className="roster-rail__agent-row">
       <button
@@ -101,7 +137,35 @@ function AgentRow({
           {ICON.agent}
         </span>
         <span className="roster-rail__label">{agent.name}</span>
-        {agent.role ? (
+        {onSetAgentRole ? (
+          <label
+            className={`roster-rail__role-picker${pickerAmber ? " roster-rail__role-picker--amber" : ""}`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <span className="roster-rail__role-picker-label">Role:</span>
+            <select
+              value={roleKnown ? (agent.role ?? "") : ""}
+              disabled={writing}
+              aria-label={"Role for " + agent.name}
+              onChange={(event) => onSetAgentRole(agent, event.target.value)}
+            >
+              <option value="" disabled>
+                — pick —
+              </option>
+              {roleOptions?.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+              {hasRole && !roleKnown && (
+                <option value={agent.role ?? ""}>
+                  {agent.role} (not in this team)
+                </option>
+              )}
+            </select>
+            <span aria-hidden="true">▾</span>
+          </label>
+        ) : hasRole ? (
           <span
             className={`roster-rail__role-chip${chipAmber ? " roster-rail__role-chip--amber" : ""}`}
             title={`Role: ${agent.role}`}
@@ -121,6 +185,19 @@ function AgentRow({
         className={`roster-rail__agent-context${contextAmber ? " roster-rail__agent-context--amber" : ""}`}
       >
         <span>{contextText}</span>
+        {roleWrite?.phase === "saving" && (
+          <span role="status" className="roster-rail__role-write">
+            saving role…
+          </span>
+        )}
+        {roleWrite?.phase === "error" && (
+          <span
+            role="alert"
+            className="roster-rail__role-write roster-rail__role-write--error"
+          >
+            {roleWrite.message ?? "Role change failed — nothing was written."}
+          </span>
+        )}
         {roleContext != null && onViewInTree != null && (
           <button
             type="button"
@@ -141,6 +218,9 @@ function TeamGroup({
   onSelect,
   roleContextByRole,
   onViewInTree,
+  onSetAgentRole,
+  roleOptions,
+  roleWrite,
 }: {
   team: RosterTeam;
   sel: RosterSelection;
@@ -148,6 +228,10 @@ function TeamGroup({
   /** Role name -> bridge context (ISI-8075), when the shell supplied it. */
   roleContextByRole?: Map<string, AgentRoleContextEntry>;
   onViewInTree?: (roleName: string) => void;
+  /** Role-picker write path (ISI-8082), threaded from the shell. */
+  onSetAgentRole?: (agent: RosterAgent, roleName: string) => void;
+  roleOptions?: string[];
+  roleWrite?: RoleWriteState;
 }) {
   const [open, setOpen] = useState(true);
   const teamSelected = isSelected(sel, team);
@@ -189,6 +273,11 @@ function TeamGroup({
                     a.role != null ? roleContextByRole?.get(a.role) : undefined
                   }
                   onViewInTree={onViewInTree}
+                  onSetAgentRole={onSetAgentRole}
+                  roleOptions={roleOptions}
+                  roleWrite={
+                    roleWrite?.agentId === a.id ? roleWrite : undefined
+                  }
                 />
               </li>
             ))
@@ -238,6 +327,8 @@ export function RosterRail({
   onSelect,
   roleContext,
   onViewInTree,
+  onSetAgentRole,
+  roleWrite,
 }: {
   roster: Roster;
   selection: RosterSelection;
@@ -249,6 +340,13 @@ export function RosterRail({
    */
   roleContext?: AgentRoleContextEntry[];
   onViewInTree?: (roleName: string) => void;
+  /**
+   * Role-picker write path (ISI-8082, redlines Rev 2.2 A): supplied by the
+   * shell — each agent row's chip becomes the Role picker.
+   */
+  onSetAgentRole?: (agent: RosterAgent, roleName: string) => void;
+  /** In-flight/error write state, when any. */
+  roleWrite?: RoleWriteState;
 }) {
   const [query, setQuery] = useState("");
   const view = useMemo(() => filterRoster(roster, query), [roster, query]);
@@ -257,6 +355,7 @@ export function RosterRail({
     if (roleContext == null) return undefined;
     return new Map(roleContext.map((entry) => [entry.roleName, entry]));
   }, [roleContext]);
+  const roleOptions = useMemo(() => roster.roles.map((r) => r.name), [roster]);
 
   return (
     <nav className="roster-rail" aria-label="Agents, teams, roles and skills">
@@ -283,6 +382,9 @@ export function RosterRail({
                 onSelect={onSelect}
                 roleContextByRole={roleContextByRole}
                 onViewInTree={onViewInTree}
+                onSetAgentRole={onSetAgentRole}
+                roleOptions={roleOptions}
+                roleWrite={roleWrite}
               />
             ))
           ) : (
