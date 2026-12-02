@@ -157,12 +157,14 @@ func TestIntakeSweepWithoutTracerStampsNoTraceparent(t *testing.T) {
 	}
 }
 
-// TestMintedRunReconcileJoinsMintTrace is the ISI-5010 acceptance criterion
-// end-to-end inside the operator: intake mints the Run under a traced sweep,
-// then the driver reconciles that same Run object. Both spans land on ONE
-// trace — run.reconcile nests under intake.sweep — and run.reconcile carries
-// request.is_root_span=true as the operator flow anchor.
-func TestMintedRunReconcileJoinsMintTrace(t *testing.T) {
+// TestMintedRunReconcileLinksMintTrace is the ISI-8097 #4 revision of the
+// ISI-5010 end-to-end: intake still mints the Run under a traced sweep and
+// stamps the sweep's W3C context on the Run, but the driver no longer PARENTS
+// run.reconcile on that sweep trace (which collapsed the whole fleet onto one
+// process-scoped trace_id). run.reconcile now roots the run's OWN trace and
+// records the mint context as a LINK — the sweep→run correlation survives
+// without the shared-trace_id collapse — and still carries request.is_root_span.
+func TestMintedRunReconcileLinksMintTrace(t *testing.T) {
 	exp := installTestTracer(t)
 
 	const (
@@ -200,14 +202,22 @@ func TestMintedRunReconcileJoinsMintTrace(t *testing.T) {
 	sweepSpan := findSpan(t, spans, "intake.sweep")
 	reconSpan := findSpan(t, spans, "run.reconcile")
 
-	// One connected trace: mint → reconcile sharing one trace_id, with
-	// run.reconcile a true child of the sweep span.
-	if got, want := reconSpan.SpanContext.TraceID().String(),
-		sweepSpan.SpanContext.TraceID().String(); got != want {
-		t.Errorf("run.reconcile trace id = %s, want the mint trace %s", got, want)
+	// The reconcile span roots the run's OWN trace, NOT the sweep's.
+	if got, bad := reconSpan.SpanContext.TraceID().String(),
+		sweepSpan.SpanContext.TraceID().String(); got == bad {
+		t.Errorf("run.reconcile trace id = %s — must NOT inherit the mint trace", got)
 	}
-	if got, want := reconSpan.Parent.SpanID(), sweepSpan.SpanContext.SpanID(); got != want {
-		t.Errorf("run.reconcile parent = %s, want the intake.sweep span %s", got, want)
+	if got, want := reconSpan.SpanContext.TraceID().String(),
+		perRunTraceContextTraceID(string(minted.UID)); got != want {
+		t.Errorf("run.reconcile trace id = %s, want the per-run trace %s", got, want)
+	}
+	// The sweep that minted the run is one link away on the reconcile span.
+	if len(reconSpan.Links) != 1 {
+		t.Fatalf("want exactly one span link (the mint trace), got %d", len(reconSpan.Links))
+	}
+	if got, want := reconSpan.Links[0].SpanContext.TraceID().String(),
+		sweepSpan.SpanContext.TraceID().String(); got != want {
+		t.Errorf("mint link trace id = %s, want the intake.sweep trace %s", got, want)
 	}
 
 	// The operator flow anchor (ISI-5010): the reconcile root is marked.

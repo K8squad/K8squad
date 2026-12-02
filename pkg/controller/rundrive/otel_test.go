@@ -27,6 +27,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -89,14 +90,21 @@ func TestReconcileProducesOneRunSpan(t *testing.T) {
 	}
 }
 
-// TestReconcileSpanJoinsInboundTrace proves W3C trace-context propagation
-// (AC3): a traceparent stamped on the Run's annotations makes the Run span a
-// child of that inbound distributed trace rather than a fresh root.
-func TestReconcileSpanJoinsInboundTrace(t *testing.T) {
+// TestReconcileRootsPerRunTraceAndLinksMint proves the ISI-8097 #4 contract:
+// the inbound mint traceparent on the Run's annotations is NO LONGER the
+// reconcile span's parent (that collapsed the whole fleet onto the sweep's
+// process-scoped trace_id). Instead run.reconcile roots the run's OWN trace,
+// keyed deterministically by run.id, and records the mint context as a span
+// LINK so the sweep→run correlation survives without the shared-trace_id
+// collapse.
+func TestReconcileRootsPerRunTraceAndLinksMint(t *testing.T) {
 	exp := installTestTracer(t)
 
-	const parentTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
-	run := newTestRun("22222222-2222-2222-2222-222222222222", "20000000-0000-0000-0000-000000000002")
+	const (
+		parentTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
+		uid         = "22222222-2222-2222-2222-222222222222"
+	)
+	run := newTestRun(uid, "20000000-0000-0000-0000-000000000002")
 	run.Annotations = map[string]string{
 		"traceparent": "00-" + parentTrace + "-00f067aa0ba902b7-01",
 	}
@@ -113,12 +121,30 @@ func TestReconcileSpanJoinsInboundTrace(t *testing.T) {
 	if len(spans) != 1 {
 		t.Fatalf("want one span, got %d", len(spans))
 	}
-	if got := spans[0].SpanContext.TraceID().String(); got != parentTrace {
-		t.Errorf("run span trace id = %q, want it to join inbound %q", got, parentTrace)
+	got := spans[0].SpanContext.TraceID().String()
+	// The span must NOT inherit the shared mint trace_id ...
+	if got == parentTrace {
+		t.Errorf("run span trace id = %q — must NOT inherit the shared mint trace %q", got, parentTrace)
 	}
-	if !spans[0].Parent.IsValid() {
-		t.Error("run span should have a valid remote parent from the inbound traceparent")
+	// ... it must be the stable per-run trace keyed by run.id.
+	wantTrace := perRunTraceContextTraceID(uid)
+	if got != wantTrace {
+		t.Errorf("run span trace id = %q, want the per-run trace %q", got, wantTrace)
 	}
+	// The mint context survives as a link to the sweep's trace.
+	if len(spans[0].Links) != 1 {
+		t.Fatalf("want exactly one span link (the mint trace), got %d", len(spans[0].Links))
+	}
+	if lt := spans[0].Links[0].SpanContext.TraceID().String(); lt != parentTrace {
+		t.Errorf("mint link trace id = %q, want the inbound %q", lt, parentTrace)
+	}
+}
+
+// perRunTraceContextTraceID mirrors the production derivation so the test can
+// assert the stable per-run trace_id without duplicating the hashing by hand.
+func perRunTraceContextTraceID(runID string) string {
+	return trace.SpanContextFromContext(
+		perRunTraceContext(context.Background(), runID)).TraceID().String()
 }
 
 func attrString(attrs []attribute.KeyValue, key string) string {

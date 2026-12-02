@@ -286,6 +286,10 @@ func newScheme(t *testing.T) *runtime.Scheme {
 func newDriver(cl client.Client, claims Claims, pauses Pauses, runner Runner) *Driver {
 	d := NewDriver(cl, claims, pauses, runner)
 	d.Rand = func() float64 { return 0 } // deterministic: jitter = exp/2 floor... full? EqualJitter(0) → half+0 = half
+	// ISI-8097 #3: disable the startup-jitter deflection for the steady-state
+	// drive tests (a zero startedAt is the "not the production wiring" signal);
+	// the jitter has its own focused test that sets startedAt explicitly.
+	d.startedAt = time.Time{}
 	return d
 }
 
@@ -296,6 +300,20 @@ func runOnce(t *testing.T, d *Driver, name types.NamespacedName) (requeueAfter t
 		return 0, err
 	}
 	return res.RequeueAfter, nil
+}
+
+// wantEndpointSlotBackoff asserts rq is a plausible ISI-8097 endpoint-slot park
+// backoff: a positive, bounded requeue within [endpointSlotWaitDelay/2,
+// endpointSlotWaitCap]. A parked run now re-drives on an equal-jitter
+// exponential of its consecutive-park count (not the old fixed
+// endpointSlotWaitDelay), so the wait tests assert the cadence BAND rather than
+// a single point value.
+func wantEndpointSlotBackoff(t *testing.T, rq time.Duration) {
+	t.Helper()
+	if rq < endpointSlotWaitDelay/2 || rq > endpointSlotWaitCap {
+		t.Fatalf("requeue = %v, want an endpoint-slot backoff in [%v, %v]",
+			rq, endpointSlotWaitDelay/2, endpointSlotWaitCap)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1291,9 +1309,7 @@ func TestEndpointSlotBusyWaitsWithoutDriving(t *testing.T) {
 	if err != nil {
 		t.Fatalf("busy endpoint must not surface an error: %v", err)
 	}
-	if rq != endpointSlotWaitDelay {
-		t.Fatalf("requeue = %v, want endpointSlotWaitDelay (%v)", rq, endpointSlotWaitDelay)
-	}
+	wantEndpointSlotBackoff(t, rq)
 	if store.advances != 0 {
 		t.Fatalf("the machine must not advance past a busy endpoint (%d advances)", store.advances)
 	}
@@ -1558,9 +1574,7 @@ func TestPrebindEndpointSlotHoldParksBeforeBind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("busy endpoint must not surface an error: %v", err)
 	}
-	if rq != endpointSlotWaitDelay {
-		t.Fatalf("requeue = %v, want endpointSlotWaitDelay (%v)", rq, endpointSlotWaitDelay)
-	}
+	wantEndpointSlotBackoff(t, rq)
 	if store.advances != 0 {
 		t.Fatalf("the machine must not run (or bind) past a busy slot (%d advances)", store.advances)
 	}
@@ -1648,9 +1662,7 @@ func TestGoneSandboxSlotWaiterRequeuesNotFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gone-pod waiter must not surface an error: %v", err)
 	}
-	if rq != endpointSlotWaitDelay {
-		t.Fatalf("requeue = %v, want endpointSlotWaitDelay (%v)", rq, endpointSlotWaitDelay)
-	}
+	wantEndpointSlotBackoff(t, rq)
 	if claims.failCall || len(claims.retryCalls) != 0 {
 		t.Fatalf("the never-dispatched waiter must not take the death path: fail=%v retry=%v", claims.failCall, claims.retryCalls)
 	}

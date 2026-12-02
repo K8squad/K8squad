@@ -564,9 +564,7 @@ func TestQueueWaiterNeverTerminalizes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("queued waiter must not surface an error: %v", err)
 	}
-	if rq != endpointSlotWaitDelay {
-		t.Fatalf("requeue = %v, want the wait cadence (%v)", rq, endpointSlotWaitDelay)
-	}
+	wantEndpointSlotBackoff(t, rq)
 	if claims.failCall || len(claims.retryCalls) != 0 {
 		t.Fatalf("queue wait must burn no budget: fail=%v retry=%v", claims.failCall, claims.retryCalls)
 	}
@@ -624,9 +622,7 @@ func TestMeshSaturationParksQuietly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mesh saturation must not surface an error: %v", err)
 	}
-	if rq != endpointSlotWaitDelay {
-		t.Fatalf("requeue = %v, want the wait cadence (%v)", rq, endpointSlotWaitDelay)
-	}
+	wantEndpointSlotBackoff(t, rq)
 	if store.advances != 0 {
 		t.Fatalf("the machine must not advance past a saturated pool (%d advances)", store.advances)
 	}
