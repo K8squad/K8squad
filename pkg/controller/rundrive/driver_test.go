@@ -287,9 +287,9 @@ func newDriver(cl client.Client, claims Claims, pauses Pauses, runner Runner) *D
 	d := NewDriver(cl, claims, pauses, runner)
 	d.Rand = func() float64 { return 0 } // deterministic: jitter = exp/2 floor... full? EqualJitter(0) → half+0 = half
 	// ISI-8097 #3: disable the startup-jitter deflection for the steady-state
-	// drive tests (a zero startedAt is the "not the production wiring" signal);
-	// the jitter has its own focused test that sets startedAt explicitly.
-	d.startedAt = time.Time{}
+	// drive tests (a zero StartedAt is the "not the production wiring" signal);
+	// the jitter has its own focused test that sets StartedAt explicitly.
+	d.StartedAt = time.Time{}
 	return d
 }
 

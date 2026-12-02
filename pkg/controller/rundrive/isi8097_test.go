@@ -99,7 +99,7 @@ func TestStartupJitterDeflectsFirstReconcileThenProceeds(t *testing.T) {
 	start := time.Now()
 	d.Now = func() time.Time { return start }
 	d.Rand = func() float64 { return 0.5 }
-	d.startedAt = start
+	d.StartedAt = start
 
 	// First pass: deflected. A jittered requeue in [0, window), no drive.
 	rq, err := runOnce(t, d, types.NamespacedName{Namespace: "default", Name: "run-1"})
@@ -136,7 +136,7 @@ func TestNoStartupJitterOutsideWindow(t *testing.T) {
 
 	start := time.Now()
 	d.Now = func() time.Time { return start.Add(startupJitterWindow + time.Second) } // past the window
-	d.startedAt = start
+	d.StartedAt = start
 
 	if _, err := runOnce(t, d, types.NamespacedName{Namespace: "default", Name: "run-1"}); err != nil {
 		t.Fatalf("drive: %v", err)

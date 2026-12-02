@@ -384,11 +384,12 @@ type Driver struct {
 	// are the backstop, the kick is latency sugar.
 	resumeCh chan event.TypedGenericEvent[client.Object]
 
-	// startedAt is the process-start instant used by the ISI-8097 startup
+	// StartedAt is the process-start instant used by the ISI-8097 startup
 	// jitter. Zero (struct-literal Drivers, tests) disables the jitter entirely;
 	// NewDriver stamps it so only the production wiring spreads its restart
-	// herd.
-	startedAt time.Time
+	// herd. Exported as a test seam (like Rand/Now/MaxPasses): a drive-logic
+	// test built through NewDriver zeroes it to opt out of the timing spread.
+	StartedAt time.Time
 	// startupJittered records the runIDs already deflected by the startup
 	// jitter so the spread is one-shot per run (the first post-restart
 	// reconcile), never a standing delay on the steady-state drive.
@@ -412,7 +413,7 @@ func NewDriver(cl client.Client, claims Claims, pauses Pauses, runner Runner) *D
 		MaxPasses: DefaultMaxPasses,
 		Rand:      rand.Float64,
 		resumeCh:  make(chan event.TypedGenericEvent[client.Object], 64),
-		startedAt: time.Now(),
+		StartedAt: time.Now(),
 	}
 }
 
@@ -473,9 +474,9 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 	// window instead of hammering Postgres/the dispatch path in lockstep. The
 	// deflection returns BEFORE the span opens — one less noop poll span — and
 	// is one-shot per run (steady-state reconciles never pay it). Disabled when
-	// startedAt is zero (struct-literal Drivers / tests) so only the production
+	// StartedAt is zero (struct-literal Drivers / tests) so only the production
 	// NewDriver wiring spreads its herd.
-	if !r.startedAt.IsZero() && r.now().Before(r.startedAt.Add(startupJitterWindow)) {
+	if !r.StartedAt.IsZero() && r.now().Before(r.StartedAt.Add(startupJitterWindow)) {
 		if _, seen := r.startupJittered.LoadOrStore(runID, struct{}{}); !seen {
 			return ctrl.Result{RequeueAfter: time.Duration(r.rand() * float64(startupJitterWindow))}, nil
 		}
