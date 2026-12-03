@@ -532,6 +532,28 @@ func (s *ComposeService) teamNamespace(ctx context.Context, teamUID string) (str
 	return resolveTeamHomeNamespace(ctx, s.applier, teamUID)
 }
 
+// teamNameHeldElsewhere reports whether a Team CR already holds name in a
+// namespace OTHER than ns (ISI-8117). Team is namespaced, but every
+// bare-name consumer — mesh pool placement, the (team, role) mesh-endpoint
+// registry key — treats the name as cluster-wide, so a duplicate anywhere
+// is a live team-generation split-brain, not a scoping detail.
+func (s *ComposeService) teamNameHeldElsewhere(ctx context.Context, name, ns string) (string, bool, error) {
+	if s.applier == nil {
+		return "", false, nil
+	}
+	var teams ksquadv1.TeamList
+	if err := s.applier.List(ctx, &teams); err != nil {
+		return "", false, err
+	}
+	for i := range teams.Items {
+		t := &teams.Items[i]
+		if t.Name == name && t.Namespace != ns {
+			return t.Namespace, true, nil
+		}
+	}
+	return "", false, nil
+}
+
 // composeResult is the response body for an apply.
 type composeResult struct {
 	Kind      string `json:"kind"`
@@ -817,6 +839,29 @@ func (s *ComposeService) apply(ctx context.Context, author discussion.AuthorCont
 		ns = plan.fixedNamespace
 	case plan.kind == "Team":
 		ns = s.systemNS
+		// ISI-8117 team-generation split-brain guard: Team names are
+		// cluster-wide identities for every bare-name consumer — the
+		// operator mesh-pool placement (cmd/operator/mesh_namespace.go
+		// resolveTeamNamespaces) drops a name that resolves into two
+		// namespaces as ambiguous, and the coord.mesh_endpoint registry
+		// keys pools by the namespace-free (team, role). A compose apply
+		// that mints (create) or refreshes (upsert) a same-NAMED Team in
+		// systemNS while a different Team already holds that name in
+		// another namespace forks team-generation in two: the operator
+		// never boots that team standing pools again, dispatch degrades
+		// to cold sandboxes, and the run sandbox references then dangle
+		// (observed live on the 12-01 roll: k8squad-system/sympozium-squad
+		// minted beside sympozium-squad/sympozium-squad). Reject and name
+		// the holder.
+		if holder, collides, cerr := s.teamNameHeldElsewhere(ctx, plan.desired.GetName(), ns); cerr != nil {
+			return applyOutcome{status: http.StatusBadGateway, msg: "team name resolution unavailable"}
+		} else if collides {
+			return applyOutcome{
+				status: http.StatusConflict,
+				msg: "a Team named \"" + plan.desired.GetName() + "\" already exists in namespace \"" + holder +
+					"\"; Team names are cluster-wide (mesh pool placement and the mesh registry resolve by bare name) — edit that Team instead of composing a duplicate",
+			}
+		}
 	default:
 		// Act-as-team (ISI-5419): a fleet admin editing a node in another squad
 		// targets THAT squad's namespace (resolved by the `?team=` UID), not the
