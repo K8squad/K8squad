@@ -302,17 +302,16 @@ func runOnce(t *testing.T, d *Driver, name types.NamespacedName) (requeueAfter t
 	return res.RequeueAfter, nil
 }
 
-// wantEndpointSlotBackoff asserts rq is a plausible ISI-8097 endpoint-slot park
-// backoff: a positive, bounded requeue within [endpointSlotWaitDelay/2,
-// endpointSlotWaitCap]. A parked run now re-drives on an equal-jitter
-// exponential of its consecutive-park count (not the old fixed
-// endpointSlotWaitDelay), so the wait tests assert the cadence BAND rather than
-// a single point value.
+// wantEndpointSlotBackoff asserts rq is a plausible endpoint-slot park backoff
+// (ISI-8096): a positive, bounded requeue within [endpointWaitBackoffBase,
+// endpointWaitBackoffCap]. A parked run re-drives on an equal-jitter exponential
+// of its consecutive-park count (not the old fixed endpointSlotWaitDelay), so
+// the wait tests assert the cadence BAND rather than a single point value.
 func wantEndpointSlotBackoff(t *testing.T, rq time.Duration) {
 	t.Helper()
-	if rq < endpointSlotWaitDelay/2 || rq > endpointSlotWaitCap {
+	if rq < endpointWaitBackoffBase || rq > endpointWaitBackoffCap {
 		t.Fatalf("requeue = %v, want an endpoint-slot backoff in [%v, %v]",
-			rq, endpointSlotWaitDelay/2, endpointSlotWaitCap)
+			rq, endpointWaitBackoffBase, endpointWaitBackoffCap)
 	}
 }
 
@@ -1309,7 +1308,12 @@ func TestEndpointSlotBusyWaitsWithoutDriving(t *testing.T) {
 	if err != nil {
 		t.Fatalf("busy endpoint must not surface an error: %v", err)
 	}
-	wantEndpointSlotBackoff(t, rq)
+	// ISI-8096: the fixed endpointSlotWaitDelay poll became jittered
+	// first-attempt backoff (full jitter over [base, endpointSlotWaitDelay]).
+	if rq < endpointWaitBackoffBase || rq > endpointSlotWaitDelay {
+		t.Fatalf("requeue = %v, want first-attempt jittered backoff in [%v, %v]",
+			rq, endpointWaitBackoffBase, endpointSlotWaitDelay)
+	}
 	if store.advances != 0 {
 		t.Fatalf("the machine must not advance past a busy endpoint (%d advances)", store.advances)
 	}
@@ -1574,7 +1578,12 @@ func TestPrebindEndpointSlotHoldParksBeforeBind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("busy endpoint must not surface an error: %v", err)
 	}
-	wantEndpointSlotBackoff(t, rq)
+	// ISI-8096: the fixed endpointSlotWaitDelay poll became jittered
+	// first-attempt backoff (full jitter over [base, endpointSlotWaitDelay]).
+	if rq < endpointWaitBackoffBase || rq > endpointSlotWaitDelay {
+		t.Fatalf("requeue = %v, want first-attempt jittered backoff in [%v, %v]",
+			rq, endpointWaitBackoffBase, endpointSlotWaitDelay)
+	}
 	if store.advances != 0 {
 		t.Fatalf("the machine must not run (or bind) past a busy slot (%d advances)", store.advances)
 	}
@@ -1662,7 +1671,12 @@ func TestGoneSandboxSlotWaiterRequeuesNotFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gone-pod waiter must not surface an error: %v", err)
 	}
-	wantEndpointSlotBackoff(t, rq)
+	// ISI-8096: the fixed endpointSlotWaitDelay poll became jittered
+	// first-attempt backoff (full jitter over [base, endpointSlotWaitDelay]).
+	if rq < endpointWaitBackoffBase || rq > endpointSlotWaitDelay {
+		t.Fatalf("requeue = %v, want first-attempt jittered backoff in [%v, %v]",
+			rq, endpointWaitBackoffBase, endpointSlotWaitDelay)
+	}
 	if claims.failCall || len(claims.retryCalls) != 0 {
 		t.Fatalf("the never-dispatched waiter must not take the death path: fail=%v retry=%v", claims.failCall, claims.retryCalls)
 	}
@@ -1710,5 +1724,36 @@ func TestDriveDeletingRunReleasesGatePermits(t *testing.T) {
 	}
 	if _, ok := ag.Acquire("t", "sam", "other-run", DispatchPriorityKey{}); !ok {
 		t.Fatal("agent slot still held after the holder CR entered deletion")
+	}
+}
+
+// TestEndpointWaitBackoffCurve pins the ISI-8096 park backoff: attempt 1 is
+// full jitter over [endpointWaitBackoffBase, endpointSlotWaitDelay], attempts
+// >= 2 grow with equal jitter toward endpointWaitBackoffCap, and the curve
+// resets once the run leaves the wait (clearEndpointSlotWait / terminal
+// release).
+func TestEndpointWaitBackoffCurve(t *testing.T) {
+	d := &Driver{Rand: func() float64 { return 0.5 }}
+	const uid = "22222222-2222-2222-2222-222222222222"
+	// Attempt 1: 2s + 0.5*(10s-2s) = 6s (Rand midpoint).
+	if got := d.endpointWaitBackoff(uid); got != 6*time.Second {
+		t.Fatalf("attempt 1 = %v, want full-jitter midpoint 6s", got)
+	}
+	// Attempt 2: EqualJitter exp 4s -> 2s + 0.5*2s = 3s.
+	if got := d.endpointWaitBackoff(uid); got != 3*time.Second {
+		t.Fatalf("attempt 2 = %v, want equal-jitter midpoint 3s", got)
+	}
+	// Attempts 3-6 grow the exponent; from attempt 5 the sleep is capped at
+	// 30s -> 15s + 0.5*15s = 22.5s.
+	for i := 0; i < 4; i++ {
+		d.endpointWaitBackoff(uid)
+	}
+	if got := d.endpointWaitBackoff(uid); got != 22500*time.Millisecond {
+		t.Fatalf("steady state = %v, want capped equal-jitter midpoint 22.5s", got)
+	}
+	// Reset: the next park restarts from the jittered first attempt.
+	endpointWaitBackoffReset(uid)
+	if got := d.endpointWaitBackoff(uid); got != 6*time.Second {
+		t.Fatalf("after reset, attempt 1 = %v, want 6s", got)
 	}
 }

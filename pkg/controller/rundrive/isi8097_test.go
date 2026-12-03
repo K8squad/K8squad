@@ -14,10 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// isi8097_test.go — the BYO-slot hot-loop fixes: exponential park backoff and
-// the restart startup jitter (ISI-8097 #1 and #3). The log-hygiene (#2) and
-// per-run-trace (#4) halves are covered in driver_test.go/otel_test.go and
-// intake_trace_test.go.
+// isi8097_test.go — the restart startup jitter (ISI-8097 #3). The park backoff
+// (#1) landed via ISI-8096 and is covered by TestEndpointWaitBackoffCurve; the
+// log-hygiene (#2) and per-run-trace (#4) halves are covered in
+// driver_test.go/otel_test.go and intake_trace_test.go.
 package rundrive
 
 import (
@@ -29,58 +29,6 @@ import (
 
 	"github.com/K8squad/K8squad/pkg/reconcile"
 )
-
-// TestEndpointSlotBackoffGrowsAndResets proves ISI-8097 #1: consecutive parks
-// of the same run climb the equal-jitter exponential (replacing the old fixed
-// 10s poll) up to endpointSlotWaitCap, and clearing the gate resets a later
-// park to the base. A fixed Rand keeps the jitter deterministic so the growth
-// is asserted as a strict order, not a band.
-func TestEndpointSlotBackoffGrowsAndResets(t *testing.T) {
-	d := &Driver{Rand: func() float64 { return 0.5 }}
-	const runID = "run-abc"
-
-	var prev time.Duration
-	for i := 1; i <= 6; i++ {
-		got := d.endpointSlotBackoff(runID)
-		if got > endpointSlotWaitCap {
-			t.Fatalf("attempt %d: backoff %v exceeds cap %v", i, got, endpointSlotWaitCap)
-		}
-		if got < endpointSlotWaitDelay/2 {
-			t.Fatalf("attempt %d: backoff %v below the base floor %v", i, got, endpointSlotWaitDelay/2)
-		}
-		if i > 1 && got < prev {
-			t.Fatalf("attempt %d: backoff %v went DOWN from %v — must be non-decreasing until the cap", i, got, prev)
-		}
-		prev = got
-	}
-	// The first park grew past the base; the last sits at/near the cap.
-	if prev <= endpointSlotWaitDelay {
-		t.Fatalf("backoff never climbed past the base %v (stuck at %v)", endpointSlotWaitDelay, prev)
-	}
-
-	// Clearing the gate resets the counter: the next park starts at the base.
-	d.resetEndpointSlotBackoff(runID)
-	first := d.endpointSlotBackoff(runID)
-	want := d.endpointSlotBackoff("fresh-run-for-baseline") // attempt-1 value
-	d.resetEndpointSlotBackoff(runID)
-	if first != want {
-		t.Fatalf("after reset the next park = %v, want the base attempt-1 value %v", first, want)
-	}
-}
-
-// TestEndpointSlotBackoffStaysUnderWaiterTTL guards the invariant the park
-// relies on: even the capped delay re-drives a waiter well before
-// endpointWaiterTTL, so a healthy waiter refreshes its FIFO queue entry before
-// the reclaim sweep can evict (and reorder) it.
-func TestEndpointSlotBackoffStaysUnderWaiterTTL(t *testing.T) {
-	d := &Driver{Rand: func() float64 { return 1 }} // worst case: full jitter up
-	const runID = "run-ttl"
-	for i := 0; i < 20; i++ {
-		if got := d.endpointSlotBackoff(runID); got >= endpointWaiterTTL {
-			t.Fatalf("park backoff %v reached the waiter TTL %v — a healthy waiter could be evicted", got, endpointWaiterTTL)
-		}
-	}
-}
 
 // TestStartupJitterDeflectsFirstReconcileThenProceeds proves ISI-8097 #3: the
 // first reconcile of a run within the startup window is deflected by a jittered

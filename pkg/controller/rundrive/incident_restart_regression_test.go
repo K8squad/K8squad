@@ -155,9 +155,12 @@ func TestFourSeatSingleSlotRestartMidWaitNeverFailsSeats(t *testing.T) {
 		t.Fatal("seat-1 must hold the only endpoint slot after driving")
 	}
 	for _, s := range seats[1:] {
-		if rq := s.drive(t); rq < endpointSlotWaitDelay/2 || rq > endpointSlotWaitCap {
-			t.Fatalf("%s must park at the slot-wait cadence (rq=%v, want a backoff in [%v, %v])",
-				s.name, rq, endpointSlotWaitDelay/2, endpointSlotWaitCap)
+		// ISI-8096: the park re-polls on the jittered endpoint-wait backoff
+		// (full-jitter first attempt, equal-jitter growth to the cap), not
+		// the fixed wait delay.
+		if rq := s.drive(t); rq < endpointWaitBackoffBase || rq > endpointWaitBackoffCap {
+			t.Fatalf("%s must park on the endpoint-wait backoff (rq=%v, want within [%v, %v])",
+				s.name, rq, endpointWaitBackoffBase, endpointWaitBackoffCap)
 		}
 		if s.store.advances != 0 {
 			t.Fatalf("%s must not bind/drive past the busy slot (%d advances)", s.name, s.store.advances)
@@ -216,9 +219,9 @@ func TestFourSeatSingleSlotRestartMidWaitNeverFailsSeats(t *testing.T) {
 	}
 	for _, s := range seats[2:] {
 		s.driver.Settle = &fakeFollowSettle{dispatched: false}
-		if rq := s.drive(t); rq < endpointSlotWaitDelay/2 || rq > endpointSlotWaitCap {
-			t.Fatalf("%s must re-park behind seat-2 after restart (rq=%v, want a backoff in [%v, %v])",
-				s.name, rq, endpointSlotWaitDelay/2, endpointSlotWaitCap)
+		if rq := s.drive(t); rq < endpointWaitBackoffBase || rq > endpointWaitBackoffCap {
+			t.Fatalf("%s must re-park behind seat-2 on the endpoint-wait backoff (rq=%v, want within [%v, %v])",
+				s.name, rq, endpointWaitBackoffBase, endpointWaitBackoffCap)
 		}
 		if !s.parked(t, cl) {
 			t.Fatalf("%s must keep WaitingForEndpointSlot=True after restart", s.name)

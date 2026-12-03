@@ -87,16 +87,31 @@ import (
 // span exception, never a retry-lap burn.
 var errEndpointSlotBusy = errors.New("rundrive: BYO model endpoint slot busy")
 
-// endpointSlotWaitDelay paces the requeue of a run waiting on a busy
-// endpoint. Longer than continueDelay on purpose: the holder is a full agent
-// run (minutes), so a 2s poll would redo the whole buildTask read chain
-// hundreds of times for nothing, while a freed slot is picked up within one
-// delay — invisible against a multi-minute run.
+// endpointSlotWaitDelay is the FIRST-attempt ceiling of the endpoint-wait
+// backoff (ISI-8096): the initial re-poll is full-jitter over
+// [endpointWaitBackoffBase, endpointSlotWaitDelay], then the curve grows with
+// equal jitter toward endpointWaitBackoffCap. Still comfortably longer than
+// continueDelay on purpose: the holder is a full agent run (minutes), so a
+// short poll would redo the whole buildTask read chain hundreds of times for
+// nothing, while a freed slot is picked up within one delay — invisible
+// against a multi-minute run.
 const endpointSlotWaitDelay = 10 * time.Second
 
+// endpointWaitBackoffBase and endpointWaitBackoffCap (ISI-8096) bound the
+// jittered exponential re-poll of a run parked on a busy BYO endpoint: the
+// curve starts at base, full-jitters to endpointSlotWaitDelay on the first
+// attempt (spreading the restart/leader-change herd), then grows with equal
+// jitter to the cap. The cap stays well under the endpoint gate's waiter TTL
+// so a re-poll always refreshes the FIFO queue entry before eviction.
+const (
+	endpointWaitBackoffBase = 2 * time.Second
+	endpointWaitBackoffCap  = 30 * time.Second
+)
+
 // endpointWaiterTTL bounds how long a registered-but-silent waiter keeps its
-// place in the FIFO queue (ISI-5594). A live waiter re-polls every
-// endpointSlotWaitDelay (10s) and refreshes its entry; the TTL is comfortably
+// place in the FIFO queue (ISI-5594). A live waiter re-polls on the
+// endpoint-wait backoff (≤ endpointWaitBackoffCap, ISI-8096) and refreshes
+// its entry; the TTL is comfortably
 // above that so moderate reconcile backlog never evicts (and thus reorders) a
 // healthy waiter. It exists only to reclaim the queue from a waiter that
 // vanished WITHOUT a terminal release (ReleaseByRun already drops the queue

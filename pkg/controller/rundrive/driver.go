@@ -115,14 +115,6 @@ const (
 	defaultBackoffBase = time.Second
 	// backoffCap ceilings the retry-lap exponential.
 	backoffCap = 5 * time.Minute
-	// endpointSlotWaitCap ceilings the BYO-endpoint-slot park backoff
-	// (ISI-8097 #1). A parked run re-drives on an equal-jitter exponential that
-	// grows from endpointSlotWaitDelay (10s) to this cap instead of a fixed 10s
-	// poll — the two reconcile log lines of a single parked run were 131k of a
-	// trace's 132k daily log volume. Kept well under endpointWaiterTTL (90s) so
-	// a healthy waiter still refreshes its FIFO queue entry before the reclaim
-	// sweep can evict (and thus reorder) it.
-	endpointSlotWaitCap = 45 * time.Second
 	// startupJitterWindow spreads the reconcile herd that a manager replays on
 	// operator restart / leader re-election (ISI-8097 #3): 13 active runs were
 	// observed first-reconciling within the same millisecond. The first
@@ -394,12 +386,6 @@ type Driver struct {
 	// jitter so the spread is one-shot per run (the first post-restart
 	// reconcile), never a standing delay on the steady-state drive.
 	startupJittered sync.Map // map[string]struct{}
-	// slotWaitAttempts counts the consecutive BYO-endpoint-slot parks per run
-	// (ISI-8097 #1), driving the exponential backoff in endpointSlotBackoff. An
-	// entry is cleared the moment the run clears the dispatch gate
-	// (clearEndpointSlotWait) or goes terminal, so a run that re-queues later
-	// starts its backoff fresh.
-	slotWaitAttempts sync.Map // map[string]int
 }
 
 // NewDriver wires the Driver; it owns the resume channel handed to
@@ -516,7 +502,11 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 	// ISI-5010: run.reconcile is the flow-first span of the operator's
 	// reconcile cycle — mark it as the root so a backend can anchor the
 	// operator's flow explicitly instead of inferring it from a missing
-	// parent. It is now the root of the run's OWN trace (see above).
+	// parent. ISI-8097 #4: it is now the root of the run's OWN per-run trace
+	// (see perRunTraceContext above) — superseding ISI-8096's WithNewRoot, which
+	// rooted a fresh trace per RECONCILE PASS (fragmenting one run across N
+	// disjoint traces and dropping the sweep→run link). Here every pass of a run
+	// shares one stable trace_id and the mint context rides along as a span link.
 	spanAttrs = append(spanAttrs, attribute.Bool("request.is_root_span", true))
 	startOpts := []trace.SpanStartOption{trace.WithAttributes(spanAttrs...)}
 	if mintSC.IsValid() {
@@ -534,7 +524,9 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 	// open no child spans, so nothing is orphaned. An errored pass is always
 	// kept (worth a span, and the noop stamp is suppressed below), and the poll
 	// CADENCE stays visible as the ksquad.controller.reconcile.duration count
-	// that cphealth records every pass.
+	// that cphealth records every pass. ISI-8096: the BYO-slot park path does
+	// NOT set noopTick — its passes are backoff-bounded now and their logs
+	// must resolve to a real, exported span (see waitEndpointSlot).
 	var noopTick bool
 	defer func() {
 		if noopTick && err == nil {
@@ -543,11 +535,10 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 		telemetry.SetSpanOutcome(span, reconcile.OutcomeFrom(finalStep, err), err)
 		span.End()
 	}()
-	// ISI-8097 #2: demoted INFO→DEBUG. This line fired once per reconcile pass
-	// and, on its own, was 93k of a single trace's 132k daily log lines — a
-	// level-triggered loop re-drives a parked/in-flight run every requeue, so at
-	// INFO it is pure poll noise. The per-pass cadence stays observable as the
-	// ksquad.controller.reconcile.duration metric cphealth records.
+	// ISI-8096 log hygiene: per-pass poll noise, not an event — this line
+	// fired on every requeue pass (93.2k lines/92min, 20.6% of the operator's
+	// daily log volume). Debug-level now; the reconcile span carries the same
+	// identity (ksquad.run.id) at bounded cadence.
 	slog.DebugContext(ctx, "rundrive: driving run",
 		"run.id", runID, "run.work_item_ref", run.Spec.WorkItemRef)
 
@@ -584,6 +575,9 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 		// and nil-safe like the agent release.
 		if r.EndpointGate != nil {
 			r.EndpointGate.ReleaseByRun(runID)
+			// The endpoint permit is released: any BYO-slot park counter is
+			// obsolete (ISI-8096).
+			endpointWaitBackoffReset(runID)
 		}
 		// ISI-8097: a terminal run keeps no per-run backoff/jitter bookkeeping.
 		r.forgetRun(runID)
@@ -671,6 +665,9 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 			if cond := meta.FindStatusCondition(run.Status.Conditions, ConditionEndpointSlotWait); cond != nil && cond.Status == metav1.ConditionTrue {
 				if r.EndpointGate != nil {
 					r.EndpointGate.ReleaseByRun(runID)
+					// The endpoint permit is released: any BYO-slot park counter is
+					// obsolete (ISI-8096).
+					endpointWaitBackoffReset(runID)
 				}
 				ok, rerr := r.Claims.GateResumeDispatch(ctx, run.Spec.WorkItemRef)
 				if rerr != nil {
@@ -687,7 +684,7 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 				// ISI-8097 #1: still parked — re-drive on the backing-off cadence
 				// (the condition is cleared past the dispatch gate, which also
 				// resets the backoff).
-				return ctrl.Result{RequeueAfter: r.endpointSlotBackoff(runID)}, nil
+				return ctrl.Result{RequeueAfter: r.endpointWaitBackoff(runID)}, nil
 			}
 			return r.retryOrFail(ctx, &run, cs)
 		}
@@ -868,8 +865,10 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 		}
 		if errors.Is(err, errEndpointSlotBusy) {
 			// Parked behind a busy model-endpoint slot: the wait condition is
-			// stamped idempotently, no durable step moves — a poll tick.
-			noopTick = true
+			// stamped idempotently, no durable step moves — a poll tick, but
+			// ISI-8096: NOT a noopTick. The park is backoff-bounded now, so
+			// this pass exports a properly-ended span and its logs resolve to
+			// a real span instead of a dropped one.
 			return r.waitEndpointSlot(ctx, &run, runID, err), nil
 		}
 		if errors.Is(err, errMeshPoolSaturated) {
@@ -927,8 +926,10 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 		}
 		if errors.Is(err, errEndpointSlotBusy) {
 			// Parked behind a busy model-endpoint slot: the wait condition is
-			// stamped idempotently, no durable step moves — a poll tick.
-			noopTick = true
+			// stamped idempotently, no durable step moves — a poll tick, but
+			// ISI-8096: NOT a noopTick. The park is backoff-bounded now, so
+			// this pass exports a properly-ended span and its logs resolve to
+			// a real span instead of a dropped one.
 			return r.waitEndpointSlot(ctx, &run, runID, err), nil
 		}
 		if errors.Is(err, errMeshPoolSaturated) {
@@ -1051,6 +1052,9 @@ func (r *Driver) failClosedPark(ctx context.Context, run *api.Run, runID string,
 	// projector phase lags). Idempotent; nil-safe.
 	if r.EndpointGate != nil {
 		r.EndpointGate.ReleaseByRun(runID)
+		// The endpoint permit is released: any BYO-slot park counter is
+		// obsolete (ISI-8096).
+		endpointWaitBackoffReset(runID)
 	}
 	slog.WarnContext(ctx, "rundrive: run failed closed (non-retryable); parked work item — not re-dispatching",
 		"run.id", runID, "run.work_item_ref", run.Spec.WorkItemRef,
@@ -1097,6 +1101,9 @@ func (r *Driver) egressBlockedFail(ctx context.Context, run *api.Run, runID stri
 	// projector phase lags). Idempotent; nil-safe.
 	if r.EndpointGate != nil {
 		r.EndpointGate.ReleaseByRun(runID)
+		// The endpoint permit is released: any BYO-slot park counter is
+		// obsolete (ISI-8096).
+		endpointWaitBackoffReset(runID)
 	}
 	slog.WarnContext(ctx, "rundrive: run failed fast at dispatch — external BYO model endpoint unreachable from proxy-less sandbox behind egress NetworkPolicy; parked work item — not re-dispatching",
 		"run.id", runID, "run.work_item_ref", run.Spec.WorkItemRef,
@@ -1389,7 +1396,7 @@ func (r *Driver) retryOrFail(ctx context.Context, run *api.Run, cs ClaimState) (
 			// ISI-8097 #1: re-drive on the backing-off cadence.
 			slog.DebugContext(ctx, "rundrive: run is queued awaiting dispatch; death path re-parks instead of failing",
 				"run.id", runID, "run.name", run.Name, "run.namespace", run.Namespace)
-			return ctrl.Result{RequeueAfter: r.endpointSlotBackoff(runID)}, nil
+			return ctrl.Result{RequeueAfter: r.endpointWaitBackoff(runID)}, nil
 		}
 	}
 	// ISI-7548: a lap whose follow durably settled SUCCEEDED is a finished
@@ -1440,6 +1447,9 @@ func (r *Driver) retryOrFail(ctx context.Context, run *api.Run, cs ClaimState) (
 		// the follow and no other run may jump that lap's backoff queue.
 		if r.EndpointGate != nil && !inFlightStep(cs.Step) {
 			r.EndpointGate.ReleaseByRun(runID)
+			// The endpoint permit is released: any BYO-slot park counter is
+			// obsolete (ISI-8096).
+			endpointWaitBackoffReset(runID)
 		}
 		return ctrl.Result{RequeueAfter: r.BackoffFor(run, laps+1)}, nil
 	}
@@ -1455,6 +1465,9 @@ func (r *Driver) retryOrFail(ctx context.Context, run *api.Run, cs ClaimState) (
 	// ISI-7788.)
 	if r.EndpointGate != nil {
 		r.EndpointGate.ReleaseByRun(runID)
+		// The endpoint permit is released: any BYO-slot park counter is
+		// obsolete (ISI-8096).
+		endpointWaitBackoffReset(runID)
 	}
 	// ISI-7499 C4: same discipline on the agent axis — a terminally failed
 	// run frees its per-agent dispatch slot so the agent's queue admits its
@@ -1492,6 +1505,9 @@ func (r *Driver) cancelFinish(ctx context.Context, run *api.Run, cs ClaimState) 
 	// the terminal kill is the last certain chance to free the endpoint slot.
 	if r.EndpointGate != nil {
 		r.EndpointGate.ReleaseByRun(runID)
+		// The endpoint permit is released: any BYO-slot park counter is
+		// obsolete (ISI-8096).
+		endpointWaitBackoffReset(runID)
 	}
 	// ISI-7499 C4: the killed run's per-agent dispatch slot frees with the
 	// same terminal certainty.
@@ -1674,8 +1690,9 @@ func (r *Driver) waitEndpointSlot(ctx context.Context, run *api.Run, runID strin
 				"run.id", runID, "err", err.Error())
 		}
 	}
-	// ISI-8097 #1: exponential backoff instead of the fixed 10s poll.
-	return ctrl.Result{RequeueAfter: r.endpointSlotBackoff(runID)}
+	// ISI-8096: jittered exponential backoff replaces the fixed poll — see
+	// endpointWaitBackoff for the curve and the restart-herd rationale.
+	return ctrl.Result{RequeueAfter: r.endpointWaitBackoff(runID)}
 }
 
 // clearEndpointSlotWait removes a stale WaitingForEndpointSlot condition once
@@ -1683,10 +1700,6 @@ func (r *Driver) waitEndpointSlot(ctx context.Context, run *api.Run, runID strin
 // run has no BYO endpoint). Transition-only: no patch when nothing is stamped.
 // Best-effort like the stamp — a failed clear replays on the next pass.
 func (r *Driver) clearEndpointSlotWait(ctx context.Context, run *api.Run) {
-	// ISI-8097 #1: the run is past the dispatch gate — its next park (if any)
-	// restarts the backoff from the base. Unconditional (and idempotent) so a
-	// run that never parked is a cheap no-op.
-	r.resetEndpointSlotBackoff(string(run.UID))
 	if meta.FindStatusCondition(run.Status.Conditions, ConditionEndpointSlotWait) == nil {
 		return
 	}
@@ -1694,6 +1707,9 @@ func (r *Driver) clearEndpointSlotWait(ctx context.Context, run *api.Run) {
 	if !meta.RemoveStatusCondition(&patched.Status.Conditions, ConditionEndpointSlotWait) {
 		return
 	}
+	// The run left the park (slot acquired or no BYO endpoint): restart the
+	// backoff curve for any future wait (ISI-8096).
+	endpointWaitBackoffReset(string(run.UID))
 	if err := r.Status().Patch(ctx, patched, client.MergeFrom(run)); err != nil && !apierrors.IsNotFound(err) {
 		slog.WarnContext(ctx, "rundrive: could not clear endpoint-slot wait condition",
 			"run.id", string(run.UID), "err", err.Error())
@@ -1786,6 +1802,44 @@ func (r *Driver) waitSupervisor(ctx context.Context, run *api.Run, runID string,
 	return ctrl.Result{RequeueAfter: endpointSlotWaitDelay}
 }
 
+// endpointWaitPolls counts, per run uid, the consecutive passes a run has
+// spent parked on a busy BYO endpoint slot (ISI-8096). Process-local by
+// design: a restart resets the curve, and the first re-poll after a restart
+// is full-jitter anyway. Entries are dropped when the wait clears
+// (clearEndpointSlotWait) and on the terminal defensive releases, so the
+// map tracks only live parked runs.
+var endpointWaitPolls sync.Map // map[run uid]int
+
+// endpointWaitBackoff paces a BYO-slot-parked run's re-poll (ISI-8096). The
+// fixed endpointSlotWaitDelay poll re-drove the whole buildTask read chain
+// every 10s per parked run in lockstep, which at 13 parked runs meant 132k
+// log lines, ~3.1k drives/min and zero exported spans in 92 minutes.
+// Attempt 1 is full jitter over [endpointWaitBackoffBase, endpointSlotWaitDelay]
+// so a restart or leader change that enqueues every active run in the same
+// instant (the 13-run 06:52:09.6xx thundering herd) spreads its first re-poll
+// instead of polling in lockstep; attempts >= 2 grow with equal jitter toward
+// endpointWaitBackoffCap (30s, kept well inside the endpoint gate's 90s
+// waiter TTL so a re-poll always refreshes the FIFO entry before eviction).
+func (r *Driver) endpointWaitBackoff(runID string) time.Duration {
+	n := 1
+	if v, ok := endpointWaitPolls.LoadOrStore(runID, 1); ok {
+		n = v.(int) + 1
+		endpointWaitPolls.Store(runID, n)
+	}
+	if n == 1 {
+		jitterWindow := endpointSlotWaitDelay - endpointWaitBackoffBase
+		return endpointWaitBackoffBase + time.Duration(r.rand()*float64(jitterWindow))
+	}
+	return coord.EqualJitter(endpointWaitBackoffBase, endpointWaitBackoffCap, n, r.rand())
+}
+
+// endpointWaitBackoffReset drops a run's park-pass counter once it leaves the
+// BYO-slot wait (slot acquired, no BYO endpoint, or terminal) so a later park
+// restarts the curve from the jittered first attempt.
+func endpointWaitBackoffReset(runID string) {
+	endpointWaitPolls.Delete(runID)
+}
+
 // BackoffFor is the retry-lap delay (attempt is 1-based): equal jitter over
 // the capped exponential, base from spec.retryPolicy.backoffSeconds (default 1s).
 func (r *Driver) BackoffFor(run *api.Run, attempt int) time.Duration {
@@ -1797,36 +1851,12 @@ func (r *Driver) BackoffFor(run *api.Run, attempt int) time.Duration {
 	return coord.EqualJitter(base, backoffCap, attempt, r.rand())
 }
 
-// endpointSlotBackoff returns the requeue delay for a run parked outside a full
-// BYO model endpoint (ISI-8097 #1). It replaces the fixed 10s poll with an
-// equal-jitter exponential that climbs from endpointSlotWaitDelay to
-// endpointSlotWaitCap as the run stays parked, counting consecutive parks in
-// slotWaitAttempts (keyed by runID). The jitter also desynchronizes a fleet of
-// waiters that would otherwise re-drive in lockstep (the restart herd). The
-// counter is cleared by resetEndpointSlotBackoff the moment the run clears the
-// dispatch gate or goes terminal, so a later re-queue starts fresh. Every delay
-// stays under endpointWaiterTTL (90s) so a healthy waiter still refreshes its
-// FIFO queue entry before the reclaim sweep can evict it.
-func (r *Driver) endpointSlotBackoff(runID string) time.Duration {
-	attempt := 1
-	if v, ok := r.slotWaitAttempts.Load(runID); ok {
-		attempt = v.(int) + 1
-	}
-	r.slotWaitAttempts.Store(runID, attempt)
-	return coord.EqualJitter(endpointSlotWaitDelay, endpointSlotWaitCap, attempt, r.rand())
-}
-
-// resetEndpointSlotBackoff drops a run's parked-slot attempt count so its next
-// park (if any) starts the backoff from the base again. Idempotent.
-func (r *Driver) resetEndpointSlotBackoff(runID string) {
-	r.slotWaitAttempts.Delete(runID)
-}
-
-// forgetRun drops all per-run bookkeeping (ISI-8097) when a run goes terminal
-// or is deleted, so neither sync.Map grows unbounded over the operator's
-// lifetime. Idempotent and nil-safe.
+// forgetRun drops the ISI-8097 startup-jitter record for a run once it goes
+// terminal or is deleted, so the startupJittered map does not grow unbounded
+// over the operator's lifetime. The BYO-slot backoff counter is cleaned
+// separately by endpointWaitBackoffReset at the gate-release sites. Idempotent
+// and nil-safe.
 func (r *Driver) forgetRun(runID string) {
-	r.slotWaitAttempts.Delete(runID)
 	r.startupJittered.Delete(runID)
 }
 
