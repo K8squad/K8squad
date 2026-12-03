@@ -19,13 +19,14 @@
 // amber "⬚ no agent — ghost slot") so the tree doubles as a coverage view.
 // The agent line is informational only — never a submit blocker.
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type KeyboardEvent } from "react";
 import { deriveTeamBuilderState } from "@/lib/team-builder";
 import type {
   AgentAssignment,
   TeamBuilderRole,
   TeamNode,
 } from "@/lib/team-builder";
+import type { RosterSelection } from "@/lib/agents/roster";
 
 export interface HierarchyViewProps {
   /** Roles to render (engine shape — mapped from the squad BFF at the page). */
@@ -42,6 +43,14 @@ export interface HierarchyViewProps {
   agentsByRole?: Record<string, AgentAssignment[]>;
   /** Skill chips by role id. */
   skillsByRole?: Record<string, string[]>;
+  /**
+   * Open the shell-level detail drawer (ISI-8139; approved design ISI-8126 Rev
+   * 2.3). A role card selects its role ({kind:"role", name}); a bound-agent
+   * chip selects that agent ({kind:"agent", id}) — the "click an agent to
+   * customize its LLM" entry point, now in the tree. Absent on standalone
+   * previews where no drawer is mounted (the cards stay non-interactive).
+   */
+  onSelect?: (selection: RosterSelection) => void;
 }
 
 interface NodeProps {
@@ -68,13 +77,36 @@ function RoleCard(p: NodeProps) {
   const menuOpen = p.openMenuFor === role.id;
   const candidates = p.state.roles.filter((r) => r.id !== role.id);
   const ghost = agents.length === 0;
+  const onSelect = p.props.onSelect;
+  // ISI-8139: the whole card opens the role drawer when a drawer is mounted.
+  // Interactive children (Change-manager menu, bound-agent chips) stop
+  // propagation so they select their own thing, not the role.
+  const selectRole = onSelect
+    ? () => onSelect({ kind: "role", name: role.name })
+    : undefined;
+  const onCardKeyDown = selectRole
+    ? (e: KeyboardEvent<HTMLDivElement>) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          selectRole();
+        }
+      }
+    : undefined;
   return (
     <div
-      className={"role-card" + (ghost ? " role-card--ghost" : "")}
+      className={
+        "role-card" +
+        (ghost ? " role-card--ghost" : "") +
+        (selectRole ? " role-card--selectable" : "")
+      }
       data-testid={"role-card-" + role.id}
       id={"team-builder-role-" + role.id}
       data-role-id={role.id}
-      tabIndex={-1}
+      tabIndex={selectRole ? 0 : -1}
+      role={selectRole ? "button" : undefined}
+      aria-label={selectRole ? "Open details for " + role.name : undefined}
+      onClick={selectRole}
+      onKeyDown={onCardKeyDown}
     >
       <div className="role-card__head">
         {isCeo && (
@@ -98,7 +130,10 @@ function RoleCard(p: NodeProps) {
           className="role-card__menu-trigger"
           aria-label={"Change manager for " + role.name}
           aria-expanded={menuOpen}
-          onClick={() => p.setOpenMenuFor(menuOpen ? null : role.id)}
+          onClick={(e) => {
+            e.stopPropagation();
+            p.setOpenMenuFor(menuOpen ? null : role.id);
+          }}
         >
           Change manager…
         </button>
@@ -122,14 +157,39 @@ function RoleCard(p: NodeProps) {
           <span className="role-card__slot-empty">⬚ no agent — ghost slot</span>
         ) : (
           <ul className="role-card__slot-agents">
-            {agents.map((agent) => (
-              <li key={agent.id} className="role-card__slot-agent">
-                <span className="role-card__agent-avatar" aria-hidden="true">
-                  {agentAvatar(agent.name)}
-                </span>
-                <span className="role-card__agent-name">{agent.name}</span>
-              </li>
-            ))}
+            {agents.map((agent) =>
+              onSelect ? (
+                // ISI-8139: a bound-agent chip opens the SAME drawer in the
+                // agent case (per-agent LLM/model override) — stop-propagation
+                // so it selects the agent, not the role card beneath it.
+                <li key={agent.id} className="role-card__slot-agent">
+                  <button
+                    type="button"
+                    className="role-card__slot-agent-btn"
+                    aria-label={"Open details for " + agent.name}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelect({ kind: "agent", id: agent.id });
+                    }}
+                  >
+                    <span
+                      className="role-card__agent-avatar"
+                      aria-hidden="true"
+                    >
+                      {agentAvatar(agent.name)}
+                    </span>
+                    <span className="role-card__agent-name">{agent.name}</span>
+                  </button>
+                </li>
+              ) : (
+                <li key={agent.id} className="role-card__slot-agent">
+                  <span className="role-card__agent-avatar" aria-hidden="true">
+                    {agentAvatar(agent.name)}
+                  </span>
+                  <span className="role-card__agent-name">{agent.name}</span>
+                </li>
+              ),
+            )}
           </ul>
         )}
       </div>
@@ -150,6 +210,7 @@ function RoleCard(p: NodeProps) {
           className="role-card__menu"
           role="menu"
           aria-label={"Manager options for " + role.name}
+          onClick={(e) => e.stopPropagation()}
         >
           <button
             type="button"
