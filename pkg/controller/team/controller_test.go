@@ -1514,3 +1514,66 @@ func TestTeamReadyConditionAggregatesMCPServers(t *testing.T) {
 		}
 	}
 }
+
+// TestTeardownDrainsLiveRuns (ISI-8117): generation rotation is
+// delete-old-CR + create-new-CR, and the old CR teardown is the drain
+// point. A queued (phase-less) Run in the squad namespace must hold the
+// namespace deletion — dispatch must not be stranded mid-rotation — and a
+// terminal Run must not wedge teardown.
+func TestTeardownDrainsLiveRuns(t *testing.T) {
+	r, c := newReconciler(t, newTeam("bravo", "uid-bravo"))
+	if err := reconcileTeam(t, r, "bravo"); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	var team api.Team
+	_ = c.Get(context.Background(), types.NamespacedName{Name: "bravo", Namespace: "default"}, &team)
+	ns := team.Status.Namespace
+
+	// A queued Run (phase empty — intake-minted, not yet driven) in the gen ns.
+	run := &api.Run{ObjectMeta: metav1.ObjectMeta{Name: "intake-queued", Namespace: ns}}
+	if err := c.Create(context.Background(), run); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	if err := c.Delete(context.Background(), &team); err != nil {
+		t.Fatalf("delete team: %v", err)
+	}
+	if err := reconcileTeam(t, r, "bravo"); err != nil {
+		t.Fatalf("reconcile deleting team: %v", err)
+	}
+
+	// The namespace must survive (drain held) with the finalizer kept and
+	// NamespaceDraining surfaced.
+	var namespace corev1.Namespace
+	if err := c.Get(context.Background(), types.NamespacedName{Name: ns}, &namespace); err != nil {
+		t.Fatalf("namespace deleted under a live Run (ISI-8117 violation): %v", err)
+	}
+	var held api.Team
+	_ = c.Get(context.Background(), types.NamespacedName{Name: "bravo", Namespace: "default"}, &held)
+	if !containsString(FinalizerTenancy, held.Finalizers) {
+		t.Fatalf("finalizer cleared while a Run is still live")
+	}
+	if !hasConditionTrue(held.Status.Conditions, condNamespaceDraining) {
+		t.Errorf("NamespaceDraining condition not set: %v", held.Status.Conditions)
+	}
+
+	// Terminal Run: the drain completes and teardown proceeds.
+	run.Status.Phase = api.RunPhaseSucceeded
+	if err := c.Update(context.Background(), run); err != nil {
+		t.Fatalf("settle run: %v", err)
+	}
+	if err := reconcileTeam(t, r, "bravo"); err != nil {
+		t.Fatalf("reconcile after drain: %v", err)
+	}
+	if err := c.Get(context.Background(), types.NamespacedName{Name: ns}, &namespace); !apierrors.IsNotFound(err) {
+		t.Fatalf("namespace must be deleted once the Run is terminal, got err=%v", err)
+	}
+	if err := reconcileTeam(t, r, "bravo"); err != nil {
+		t.Fatalf("final reconcile: %v", err)
+	}
+	var cleared api.Team
+	err := c.Get(context.Background(), types.NamespacedName{Name: "bravo", Namespace: "default"}, &cleared)
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("team should be gone after finalizer cleared, got err=%v finalizers=%v", err, cleared.Finalizers)
+	}
+}
