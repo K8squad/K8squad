@@ -47,6 +47,7 @@ package rundrive
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -114,6 +115,13 @@ const (
 	defaultBackoffBase = time.Second
 	// backoffCap ceilings the retry-lap exponential.
 	backoffCap = 5 * time.Minute
+	// startupJitterWindow spreads the reconcile herd that a manager replays on
+	// operator restart / leader re-election (ISI-8097 #3): 13 active runs were
+	// observed first-reconciling within the same millisecond. The first
+	// reconcile of each run inside this window after process start is deflected
+	// by a per-run random delay in [0, window) so the fleet's heavy drive passes
+	// fan out across the window instead of a thundering herd.
+	startupJitterWindow = 10 * time.Second
 	// defaultInfraRetries is the retry budget an INFRA-class death gets when the
 	// Run carries no explicit spec.retryPolicy — which EVERY intake-minted Run
 	// does (the M1 "one agent, one ticket" dispatch mints a bare Run CR with no
@@ -367,6 +375,17 @@ type Driver struct {
 	// dropped on purpose — the level-triggered loop and the periodic resync
 	// are the backstop, the kick is latency sugar.
 	resumeCh chan event.TypedGenericEvent[client.Object]
+
+	// StartedAt is the process-start instant used by the ISI-8097 startup
+	// jitter. Zero (struct-literal Drivers, tests) disables the jitter entirely;
+	// NewDriver stamps it so only the production wiring spreads its restart
+	// herd. Exported as a test seam (like Rand/Now/MaxPasses): a drive-logic
+	// test built through NewDriver zeroes it to opt out of the timing spread.
+	StartedAt time.Time
+	// startupJittered records the runIDs already deflected by the startup
+	// jitter so the spread is one-shot per run (the first post-restart
+	// reconcile), never a standing delay on the steady-state drive.
+	startupJittered sync.Map // map[string]struct{}
 }
 
 // NewDriver wires the Driver; it owns the resume channel handed to
@@ -380,6 +399,7 @@ func NewDriver(cl client.Client, claims Claims, pauses Pauses, runner Runner) *D
 		MaxPasses: DefaultMaxPasses,
 		Rand:      rand.Float64,
 		resumeCh:  make(chan event.TypedGenericEvent[client.Object], 64),
+		StartedAt: time.Now(),
 	}
 }
 
@@ -414,6 +434,8 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 			if r.AgentGate != nil {
 				r.AgentGate.Release(string(run.UID))
 			}
+			// ISI-8097: a gone run keeps no per-run bookkeeping.
+			r.forgetRun(string(run.UID))
 		}
 		return ctrl.Result{}, nil
 	}
@@ -430,7 +452,36 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 		return r.abandonInvalidRef(ctx, &run)
 	}
 
-	ctx = telemetry.Extract(ctx, run.Annotations)
+	// ISI-8097 #3 startup jitter: on operator restart / leader re-election the
+	// manager replays every existing Run into the workqueue in the same instant
+	// (observed: 13 active runs all first-reconciling at 06:52:09.6xx). The
+	// first reconcile of each run within the startup window is deflected by a
+	// per-run random delay so the fleet's heavy drive passes spread across the
+	// window instead of hammering Postgres/the dispatch path in lockstep. The
+	// deflection returns BEFORE the span opens — one less noop poll span — and
+	// is one-shot per run (steady-state reconciles never pay it). Disabled when
+	// StartedAt is zero (struct-literal Drivers / tests) so only the production
+	// NewDriver wiring spreads its herd.
+	if !r.StartedAt.IsZero() && r.now().Before(r.StartedAt.Add(startupJitterWindow)) {
+		if _, seen := r.startupJittered.LoadOrStore(runID, struct{}{}); !seen {
+			return ctrl.Result{RequeueAfter: time.Duration(r.rand() * float64(startupJitterWindow))}, nil
+		}
+	}
+
+	// ISI-8097 #4 — per-run trace, not a fleet-wide one. The sweep stamps ONE
+	// W3C context onto every Run it mints in a pass (intake.go), so before this
+	// every run.reconcile became a CHILD of that sweep span and inherited its
+	// trace_id. Across a fleet that collapsed every run onto a handful of
+	// sweep trace_ids — the live symptom was 92,900 distinct reconcile span_ids
+	// all stamped with the SAME process-scoped trace_id (655ebf0e…), which
+	// resolved to nothing useful and never isolated a single run's flow.
+	// Instead we root ONE stable trace per run, keyed by run.id, and attach the
+	// inbound mint context as a span LINK — the sweep→run correlation ISI-5010
+	// wanted survives (navigable as a link) without the shared-trace_id
+	// collapse. Downstream dispatch injects THIS ctx, so the sandbox/agent legs
+	// join the per-run trace too.
+	mintSC := trace.SpanContextFromContext(telemetry.Extract(ctx, run.Annotations))
+	ctx = perRunTraceContext(ctx, runID)
 	// WS-A (ISI-4382, ADR-0021 D1): mirror the run-trace identity set onto
 	// the operator-side reconcile span so one trace filters uniformly by
 	// team/project/ticket across shim spans AND run.reconcile. The canonical
@@ -451,17 +502,20 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 	// ISI-5010: run.reconcile is the flow-first span of the operator's
 	// reconcile cycle — mark it as the root so a backend can anchor the
 	// operator's flow explicitly instead of inferring it from a missing
-	// parent. ISI-8096: the span now ROOTS its own trace instead of joining
-	// the inbound W3C parent extracted from the Run's annotations. That join
-	// made every pass of every run minted by one request share that request's
-	// trace_id, so 132k operator log lines correlated to a single trace that
-	// carried ZERO exported operator spans (the noop-drop discarded the spans
-	// while otelslog kept stamping their ids onto the logs). Rooting gives
-	// each pass its own trace, filterable by the ksquad.run.id attribute
-	// already stamped below.
+	// parent. ISI-8097 #4: it is now the root of the run's OWN per-run trace
+	// (see perRunTraceContext above) — superseding ISI-8096's WithNewRoot, which
+	// rooted a fresh trace per RECONCILE PASS (fragmenting one run across N
+	// disjoint traces and dropping the sweep→run link). Here every pass of a run
+	// shares one stable trace_id and the mint context rides along as a span link.
 	spanAttrs = append(spanAttrs, attribute.Bool("request.is_root_span", true))
-	ctx, span := telemetry.Tracer().Start(ctx, "run.reconcile",
-		trace.WithAttributes(spanAttrs...), trace.WithNewRoot())
+	startOpts := []trace.SpanStartOption{trace.WithAttributes(spanAttrs...)}
+	if mintSC.IsValid() {
+		// The mint trace is a sibling cause, not the ancestor — a link, so the
+		// sweep that minted this run stays one click away without pulling the
+		// run onto the sweep's trace_id.
+		startOpts = append(startOpts, trace.WithLinks(trace.Link{SpanContext: mintSC}))
+	}
+	ctx, span := telemetry.Tracer().Start(ctx, "run.reconcile", startOpts...)
 	var finalStep reconcile.Step
 	// ISI-5145 poll-loop noise: a Run in flight is re-driven every ~2s requeue,
 	// and every pass that advances NO durable step is pure poll noise. Such a
@@ -525,6 +579,8 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 			// obsolete (ISI-8096).
 			endpointWaitBackoffReset(runID)
 		}
+		// ISI-8097: a terminal run keeps no per-run backoff/jitter bookkeeping.
+		r.forgetRun(runID)
 		noopTick = true
 		return ctrl.Result{}, nil // absorbing (AC5): the projector has it
 	}
@@ -625,7 +681,10 @@ func (r *Driver) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result
 					r.NotifyPhase(&run)
 				}
 				noopTick = true
-				return ctrl.Result{RequeueAfter: endpointSlotWaitDelay}, nil
+				// ISI-8097 #1: still parked — re-drive on the backing-off cadence
+				// (the condition is cleared past the dispatch gate, which also
+				// resets the backoff).
+				return ctrl.Result{RequeueAfter: r.endpointWaitBackoff(runID)}, nil
 			}
 			return r.retryOrFail(ctx, &run, cs)
 		}
@@ -1332,9 +1391,12 @@ func (r *Driver) retryOrFail(ctx context.Context, run *api.Run, cs ClaimState) (
 			return ctrl.Result{}, fmt.Errorf("rundrive: queue-wait settle read for %s: %w", runID, serr)
 		}
 		if never {
-			slog.InfoContext(ctx, "rundrive: run is queued awaiting dispatch; death path re-parks instead of failing",
+			// ISI-8097 #2: demoted INFO→DEBUG — this death-path re-park fires on
+			// every poll of a parked waiter and was part of the log storm.
+			// ISI-8097 #1: re-drive on the backing-off cadence.
+			slog.DebugContext(ctx, "rundrive: run is queued awaiting dispatch; death path re-parks instead of failing",
 				"run.id", runID, "run.name", run.Name, "run.namespace", run.Namespace)
-			return ctrl.Result{RequeueAfter: endpointSlotWaitDelay}, nil
+			return ctrl.Result{RequeueAfter: r.endpointWaitBackoff(runID)}, nil
 		}
 	}
 	// ISI-7548: a lap whose follow durably settled SUCCEEDED is a finished
@@ -1611,19 +1673,14 @@ func (r *Driver) waitEndpointSlot(ctx context.Context, run *api.Run, runID strin
 			busyErr.Error()),
 		LastTransitionTime: metav1.Now(),
 	})
-	// ISI-8096 log hygiene: the park log is edge-triggered — INFO only when
-	// the wait first appears or its reason changes (a new holder rewrites the
-	// condition Message, flipping changed); steady-state re-polls log at
-	// debug. The fixed-cadence INFO poll emitted 38.7k lines/92min from 13
-	// parked runs.
+	// ISI-8097 #2: demoted INFO→DEBUG and EDGE-TRIGGERED — log only when the
+	// wait condition actually transitions (changed), not on every poll of an
+	// already-parked run. At INFO on every poll this line was 38k of a single
+	// trace's 132k daily log lines; edge-triggered + DEBUG it reads as the state
+	// change it is, and the live CR condition remains the durable surface.
 	if changed {
-		slog.InfoContext(ctx, "rundrive: BYO endpoint has no free slot; run waits outside the endpoint",
-			"run.id", runID, "run.name", run.Name, "run.namespace", run.Namespace, "err", busyErr.Error())
-	} else {
 		slog.DebugContext(ctx, "rundrive: BYO endpoint has no free slot; run waits outside the endpoint",
 			"run.id", runID, "run.name", run.Name, "run.namespace", run.Namespace, "err", busyErr.Error())
-	}
-	if changed {
 		// Best-effort: the wait itself is already correct without the surface
 		// (the requeue below is the mechanism); a status hiccup must not turn
 		// a benign queue into a reconcile error. NotFound means the Run left
@@ -1792,6 +1849,43 @@ func (r *Driver) BackoffFor(run *api.Run, attempt int) time.Duration {
 		base = time.Duration(*run.Spec.RetryPolicy.BackoffSeconds) * time.Second
 	}
 	return coord.EqualJitter(base, backoffCap, attempt, r.rand())
+}
+
+// forgetRun drops the ISI-8097 startup-jitter record for a run once it goes
+// terminal or is deleted, so the startupJittered map does not grow unbounded
+// over the operator's lifetime. The BYO-slot backoff counter is cleaned
+// separately by endpointWaitBackoffReset at the gate-release sites. Idempotent
+// and nil-safe.
+func (r *Driver) forgetRun(runID string) {
+	r.startupJittered.Delete(runID)
+}
+
+// perRunTraceContext puts a stable, per-run remote span context on ctx so the
+// run.reconcile span started from it roots the run's OWN trace (ISI-8097 #4):
+// the trace_id is derived deterministically from run.id, so every reconcile
+// pass of one run shares one trace_id while distinct runs never collide onto a
+// shared (process-scoped) trace. The synthetic parent span is never emitted —
+// only the reconcile span and its children export — mirroring the
+// trace_id-only reconstruction pkg/events already relies on.
+func perRunTraceContext(ctx context.Context, runID string) context.Context {
+	sum := sha256.Sum256([]byte(runID))
+	var tid trace.TraceID
+	copy(tid[:], sum[0:16])
+	var sid trace.SpanID
+	copy(sid[:], sum[16:24])
+	if tid == (trace.TraceID{}) { // never the all-zero (invalid) trace id
+		tid[0] = 1
+	}
+	if sid == (trace.SpanID{}) { // never the all-zero (invalid) span id
+		sid[0] = 1
+	}
+	sc := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    tid,
+		SpanID:     sid,
+		TraceFlags: trace.FlagsSampled,
+		Remote:     true,
+	})
+	return trace.ContextWithRemoteSpanContext(ctx, sc)
 }
 
 func (r *Driver) now() time.Time {

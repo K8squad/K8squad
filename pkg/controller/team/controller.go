@@ -142,6 +142,17 @@ const (
 	// operator image are wired on the cluster.
 	condTeamReady            = "Ready"
 	condNamespaceTerminating = "NamespaceTerminating"
+	// condNamespaceDraining reports a teardown held by live Runs in the
+	// squad namespace (ISI-8117 generation-rotation drain: the squad
+	// namespace IS the generation — its name hashes the Team UID — so
+	// deleting it under queued or in-flight Runs strands their dispatch).
+	condNamespaceDraining = "NamespaceDraining"
+	// runDrainDeadline bounds the ISI-8117 drain: how long live Runs may
+	// hold the namespace before teardown wins (a zombie Run must not
+	// wedge Team deletion — and the team name — forever).
+	runDrainDeadline = 10 * time.Minute
+	// runDrainRequeue is the drain poll interval.
+	runDrainRequeue = 20 * time.Second
 	// condRolePresetsReady reports the preset Role CRs + manager-prompt
 	// ConfigMap asserted into the Team's OWN namespace (ADR-0033 D1,
 	// ISI-7365/ISI-7353) — the seeded set the starter squad's roleRefs
@@ -541,7 +552,7 @@ func (r *Reconciler) teardown(ctx context.Context, teamObj *api.Team) (ctrl.Resu
 	switch {
 	case apierrors.IsNotFound(err):
 		// Namespace fully gone: teardown complete, finalizer may clear.
-		clearConditions(teamObj, condNamespaceTerminating)
+		clearConditions(teamObj, condNamespaceTerminating, condNamespaceDraining)
 		return ctrl.Result{}, r.removeFinalizer(ctx, teamObj)
 	case err != nil:
 		return ctrl.Result{}, fmt.Errorf("get namespace %s during teardown: %w", nsName, err)
@@ -558,7 +569,28 @@ func (r *Reconciler) teardown(ctx context.Context, teamObj *api.Team) (ctrl.Resu
 		return ctrl.Result{}, r.removeFinalizer(ctx, teamObj)
 	}
 
+	// ISI-8117 generation-rotation drain: hold the namespace deletion
+	// while non-terminal Runs exist — deleting the generation namespace
+	// under queued/in-flight Runs deletes the Run CRs with it and strands
+	// their dispatch (and re-creating the Team under the same name then
+	// collides at compose). Bounded by runDrainDeadline so a zombie Run
+	// cannot wedge Team deletion forever; past the deadline teardown wins
+	// and the reaper family (rundrive lease-death, ISI-4310 gone-sandbox)
+	// owns the stragglers.
 	if ns.DeletionTimestamp.IsZero() {
+		live, derr := r.liveRunsInNamespace(ctx, nsName)
+		if derr != nil {
+			return ctrl.Result{}, fmt.Errorf("drain check for namespace %s: %w", nsName, derr)
+		}
+		if len(live) > 0 && !r.drainDeadlinePassed(teamObj) {
+			r.setCondition(teamObj, condNamespaceDraining, metav1.ConditionTrue,
+				"NamespaceDraining", fmt.Sprintf("namespace %s draining: %d non-terminal Run(s); tenancy finalizer held until they finish (drain deadline %s)", nsName, len(live), runDrainDeadline))
+			if serr := r.Status().Update(ctx, teamObj); serr != nil {
+				return ctrl.Result{}, fmt.Errorf("update team status during drain: %w", serr)
+			}
+			return ctrl.Result{RequeueAfter: runDrainRequeue}, nil
+		}
+		clearConditions(teamObj, condNamespaceDraining)
 		if err := r.Delete(ctx, &ns); err != nil && !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, fmt.Errorf("delete squad namespace %s: %w", nsName, err)
 		}
@@ -575,6 +607,51 @@ func (r *Reconciler) teardown(ctx context.Context, teamObj *api.Team) (ctrl.Resu
 	// RequeueAfter with the same terminatingRequeue used by the provision-side
 	// wait (line ~186): both poll a Terminating namespace until it is gone.
 	return ctrl.Result{RequeueAfter: terminatingRequeue}, nil
+}
+
+// liveRunsInNamespace lists the Runs still holding a non-terminal phase
+// in the squad namespace — the drain set for teardown (ISI-8117). An
+// empty phase counts as live: an intake-minted Run starts phase-less and
+// queued.
+func (r *Reconciler) liveRunsInNamespace(ctx context.Context, ns string) ([]api.Run, error) {
+	var runs api.RunList
+	if err := r.List(ctx, &runs, client.InNamespace(ns)); err != nil {
+		return nil, fmt.Errorf("list runs in %s: %w", ns, err)
+	}
+	live := make([]api.Run, 0, len(runs.Items))
+	for i := range runs.Items {
+		if !runPhaseTerminal(runs.Items[i].Status.Phase) {
+			live = append(live, runs.Items[i])
+		}
+	}
+	return live, nil
+}
+
+// runPhaseTerminal is the terminal set of the Run phase machine (arch §8).
+// Everything else — Pending, Claiming, Running, Paused, Canceling, and
+// the empty phase of a freshly minted Run — is still owed dispatch.
+func runPhaseTerminal(p api.RunPhase) bool {
+	switch p {
+	case api.RunPhaseSucceeded, api.RunPhaseFailed, api.RunPhaseCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
+// drainDeadlinePassed reports whether NamespaceDraining has been True
+// longer than runDrainDeadline (ISI-8117): the condition
+// lastTransitionTime is the drain start, so no extra state is kept.
+func (r *Reconciler) drainDeadlinePassed(teamObj *api.Team) bool {
+	cond := meta.FindStatusCondition(teamObj.Status.Conditions, condNamespaceDraining)
+	if cond == nil || cond.Status != metav1.ConditionTrue {
+		return false
+	}
+	now := metav1.Now()
+	if r.Now != nil {
+		now = r.Now()
+	}
+	return now.Sub(cond.LastTransitionTime.Time) >= runDrainDeadline
 }
 
 func (r *Reconciler) removeFinalizer(ctx context.Context, teamObj *api.Team) error {

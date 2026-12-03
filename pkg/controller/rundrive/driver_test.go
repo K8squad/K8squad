@@ -286,6 +286,10 @@ func newScheme(t *testing.T) *runtime.Scheme {
 func newDriver(cl client.Client, claims Claims, pauses Pauses, runner Runner) *Driver {
 	d := NewDriver(cl, claims, pauses, runner)
 	d.Rand = func() float64 { return 0 } // deterministic: jitter = exp/2 floor... full? EqualJitter(0) → half+0 = half
+	// ISI-8097 #3: disable the startup-jitter deflection for the steady-state
+	// drive tests (a zero StartedAt is the "not the production wiring" signal);
+	// the jitter has its own focused test that sets StartedAt explicitly.
+	d.StartedAt = time.Time{}
 	return d
 }
 
@@ -296,6 +300,19 @@ func runOnce(t *testing.T, d *Driver, name types.NamespacedName) (requeueAfter t
 		return 0, err
 	}
 	return res.RequeueAfter, nil
+}
+
+// wantEndpointSlotBackoff asserts rq is a plausible endpoint-slot park backoff
+// (ISI-8096): a positive, bounded requeue within [endpointWaitBackoffBase,
+// endpointWaitBackoffCap]. A parked run re-drives on an equal-jitter exponential
+// of its consecutive-park count (not the old fixed endpointSlotWaitDelay), so
+// the wait tests assert the cadence BAND rather than a single point value.
+func wantEndpointSlotBackoff(t *testing.T, rq time.Duration) {
+	t.Helper()
+	if rq < endpointWaitBackoffBase || rq > endpointWaitBackoffCap {
+		t.Fatalf("requeue = %v, want an endpoint-slot backoff in [%v, %v]",
+			rq, endpointWaitBackoffBase, endpointWaitBackoffCap)
+	}
 }
 
 // ---------------------------------------------------------------------------

@@ -202,6 +202,13 @@ func newTestDriver(cl client.Client, db *sql.DB, resumeCfg coord.ResumeConfig) (
 		rundrive.NewProdPauses(store),
 		rundrive.NewProdRunner(db, "", nil, nil))
 	driver.Rand = func() float64 { return 0 }
+	// ISI-8097 #3: the chaos suite exercises drive LOGIC (D1–D6), not the
+	// restart-herd timing spread, so opt out of the startup-jitter deflection —
+	// a zero StartedAt is the "not the production wiring" signal. The jitter has
+	// its own focused tests (TestStartupJitter*). Without this the production
+	// NewDriver stamps StartedAt=now and every first Reconcile here is deflected
+	// before any work, stalling the drive.
+	driver.StartedAt = time.Time{}
 	return driver, store
 }
 

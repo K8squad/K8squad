@@ -1271,3 +1271,32 @@ func TestComposeSquadMaterialize_ModelOverride(t *testing.T) {
 		t.Fatalf("console-supplied model must win (presets.ts), got %s", got.Spec.Model)
 	}
 }
+
+// TestComposeTeamNameCollisionCrossNamespace (ISI-8117): Team names are the
+// cluster-wide key the operator mesh-pool placement and the (team, role)
+// mesh-endpoint registry resolve by; the 12-01 roll minted
+// k8squad-system/sympozium-squad beside sympozium-squad/sympozium-squad and
+// split team-generation in two. The compose write must 409 and name the
+// holder instead of minting the duplicate.
+func TestComposeTeamNameCollisionCrossNamespace(t *testing.T) {
+	// The fixture seeds Team "acme" in teamNS; a compose Team create lands
+	// in systemNS — the exact split-brain shape.
+	svc, _ := newComposeFixture(t, nil)
+	w := do(svc.handleTeam(true), http.MethodPost, "/api/teams",
+		caller("root", teamUID, true), teamRequest{Name: "acme"}, nil)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("cross-namespace Team name collision must be 409, got %d: %s", w.Code, w.Body.String())
+	}
+	// The duplicate CR must not exist in the control-plane namespace.
+	var dup ksquadv1.Team
+	if err := svc.applier.Get(context.Background(),
+		client.ObjectKey{Namespace: defaultSystemNamespace, Name: "acme"}, &dup); err == nil {
+		t.Fatalf("duplicate Team must not be minted in %s", defaultSystemNamespace)
+	}
+	// A name nobody holds still creates (first-run path unbroken, ISI-3919).
+	w = do(svc.handleTeam(true), http.MethodPost, "/api/teams",
+		caller("root", teamUID, true), teamRequest{Name: "brand-new-squad"}, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("uncollided Team create must stay 201, got %d: %s", w.Code, w.Body.String())
+	}
+}

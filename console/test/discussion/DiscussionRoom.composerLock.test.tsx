@@ -1,9 +1,11 @@
 // test/discussion/DiscussionRoom.composerLock.test.tsx — ISI-8106 (WS-1 of
-// ISI-8105): the composer's "an agent run is in progress" lock must reflect a
-// GENUINELY-LIVE run, never the optimistic working-watch seed. A plain
-// comment (bare party post) seeds nothing and leaves the composer fully
-// usable; an @-mention locks only while the presence feed confirms the agent
-// is queued/running; unconfirmable liveness FAILS OPEN (composer enabled).
+// ISI-8105): the composer's run-liveness signal must reflect a GENUINELY-LIVE
+// run, never the optimistic working-watch seed. With ISI-8108's queued
+// composer (WS-2, landed after this branch was cut) the live-run surface is
+// the client-side queue: while `activeRun` is true a submit is HELD (not
+// posted). A plain comment must post immediately (no fake run, no fake
+// queue); a seeded watch the presence feed cannot confirm must NEVER hold a
+// comment.
 
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
@@ -70,14 +72,8 @@ async function postFromComposer(body: string) {
   });
 }
 
-function typeMore(body: string) {
-  fireEvent.change(screen.getByTestId("composer-body"), {
-    target: { value: body },
-  });
-}
-
-describe("DiscussionRoom — composer run lock (ISI-8106)", () => {
-  it("a plain comment leaves the composer fully usable — no fake run banner (the ISI-8105 repro)", async () => {
+describe("DiscussionRoom — composer run signal (ISI-8106 + ISI-8108 queue)", () => {
+  it("a plain comment posts immediately — no fake run, no fake queue (the ISI-8105 repro)", async () => {
     const postMessage = vi
       .fn()
       .mockResolvedValue(humanMsg("m2", "just a plain note"));
@@ -99,16 +95,16 @@ describe("DiscussionRoom — composer run lock (ISI-8106)", () => {
     await act(async () => {});
 
     await postFromComposer("just a plain note");
-    await waitFor(() => expect(postMessage).toHaveBeenCalled());
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
 
-    // The composer is fully usable for the NEXT comment: a fresh body must
-    // re-enable the submit button (blank input disables it — not a run lock).
-    typeMore("follow-up note");
-    expect(screen.getByTestId("composer-submit")).not.toBeDisabled();
-    expect(screen.queryByTestId("composer-run-status")).toBeNull();
+    // The composer stays fully usable for the NEXT comment: it POSTS (is not
+    // held behind a fake live-run queue) and no queue UI appears.
+    await postFromComposer("follow-up note");
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId("composer-queue")).toBeNull();
   });
 
-  it("an @-mention locks the composer only while presence confirms the run is live", async () => {
+  it("a presence-confirmed live run holds follow-up comments in the queue (nothing leaves the browser)", async () => {
     const postMessage = vi
       .fn()
       .mockResolvedValue(humanMsg("m2", "@john please check"));
@@ -132,27 +128,33 @@ describe("DiscussionRoom — composer run lock (ISI-8106)", () => {
     await waitFor(() => expect(loadRoster).toHaveBeenCalled());
     await act(async () => {});
 
+    // The triggering @-mention itself posts (nothing is watched yet — the
+    // watch seeds from THIS post); the dispatched agent's presence then
+    // confirms the run is genuinely live.
     await postFromComposer("@john please check");
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
+
+    // While that run is genuinely live, the NEXT comment is HELD client-side.
+    await postFromComposer("and one more thing");
     await waitFor(() => {
-      expect(screen.getByTestId("composer-run-status")).toBeTruthy();
+      expect(screen.getByTestId("composer-queue")).toBeTruthy();
     });
-    // A genuinely-live run holds the lock: typing more must NOT re-enable.
-    typeMore("another note");
-    expect(screen.getByTestId("composer-submit")).toBeDisabled();
-    expect(screen.getByTestId("composer-run-status").textContent).toMatch(
-      /An agent run is in progress/i,
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("composer-queued-preview").textContent).toContain(
+      "and one more thing",
     );
   });
 
-  it("fails OPEN: a seeded watch the presence feed cannot confirm never locks the composer", async () => {
+  it("fails OPEN: a seeded watch the presence feed cannot confirm never holds a comment", async () => {
     const postMessage = vi
       .fn()
       .mockResolvedValue(humanMsg("m2", "@john please check"));
     const client = makeClient({ postMessage });
     const loadRoster = vi.fn(() => Promise.resolve(ROSTER));
 
-    // No liveRuns at all (no presence feed): the pre-fix optimistic seed
-    // latched the lock for the full WORKING_TIMEOUT_MS — it must fail open.
+    // No liveRuns at all (no presence feed): the pre-WS-1 optimistic seed held
+    // the composer's output behind a fake run for the full timeout — follow-up
+    // comments must POST (fail open), never queue.
     render(
       <DiscussionRoom
         projectId="ns/proj"
@@ -167,10 +169,10 @@ describe("DiscussionRoom — composer run lock (ISI-8106)", () => {
     await act(async () => {});
 
     await postFromComposer("@john please check");
-    await waitFor(() => expect(postMessage).toHaveBeenCalled());
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
 
-    typeMore("another note");
-    expect(screen.getByTestId("composer-submit")).not.toBeDisabled();
-    expect(screen.queryByTestId("composer-run-status")).toBeNull();
+    await postFromComposer("and one more thing");
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId("composer-queue")).toBeNull();
   });
 });
