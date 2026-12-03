@@ -90,12 +90,29 @@ func killRunHandler(killer RunKiller) http.HandlerFunc {
 		case err != nil:
 			writeJSONError(w, http.StatusBadGateway, "kill seam unavailable")
 		default:
+			// ISI-8155: report honestly. "kill issued"/"Canceling" only when a
+			// cancel was actually entered; a terminal claim step means nothing
+			// was issued — the verb instead RECONCILED the board lane (the
+			// claim is done for good; the observed step rides phase), so the
+			// console shows the real outcome instead of a 200 that changed
+			// nothing.
+			status, transition := "kill issued", "Canceling"
+			if isTerminalClaimStep(phase) {
+				status, transition = "reconciled", "Cancelled"
+			}
 			writeJSON(w, http.StatusOK, map[string]string{
-				"status":     "kill issued",
+				"status":     status,
 				"workItem":   id,
 				"phase":      phase,
-				"transition": "Canceling",
+				"transition": transition,
 			})
 		}
 	}
+}
+
+// isTerminalClaimStep reports whether the killer's returned phase is a
+// terminal claim step — the reconcile outcome (ISI-8155) rather than a live
+// cancel. Mirrors coord's cancelTerminalSet vocabulary.
+func isTerminalClaimStep(step string) bool {
+	return step == "succeeded" || step == "failed" || step == "cancelled"
 }

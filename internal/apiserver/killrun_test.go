@@ -18,6 +18,7 @@ package apiserver
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -128,5 +129,53 @@ func TestKillRunHandlerErrorMapping(t *testing.T) {
 				t.Fatalf("status = %d, want %d (body %s)", w.Code, tc.wantCod, w.Body.String())
 			}
 		})
+	}
+}
+
+// ISI-8155: a terminal claim step is reported honestly — the verb reconciled
+// the board lane, it did not issue a cancel. The console's KillRun keys off
+// the HTTP status alone, so the body change is additive, but the board
+// evidence log (and humans) read the truth.
+func TestKillRunHandlerTerminalStepReportsReconciled(t *testing.T) {
+	killer := &recordingKiller{phase: "succeeded"}
+	w := httptest.NewRecorder()
+	killRunHandler(killer).ServeHTTP(w, killRequest(discussion.AuthorContext{
+		Principal: "user:admin",
+		TeamID:    uuid.New(),
+	}, "11111111-1111-1111-1111-111111111111"))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", w.Code, w.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body decode: %v", err)
+	}
+	if body["status"] != "reconciled" || body["transition"] != "Cancelled" {
+		t.Fatalf("body = %v, want the honest reconcile outcome (status=reconciled, transition=Cancelled) for a terminal claim", body)
+	}
+	if body["phase"] != "succeeded" {
+		t.Fatalf("phase = %q, want the observed terminal step", body["phase"])
+	}
+}
+
+// The live-cancel branch stays exactly as contracted (ISI-2884 shape).
+func TestKillRunHandlerLiveCancelReportsIssued(t *testing.T) {
+	killer := &recordingKiller{phase: "Canceling"}
+	w := httptest.NewRecorder()
+	killRunHandler(killer).ServeHTTP(w, killRequest(discussion.AuthorContext{
+		Principal: "user:admin",
+		TeamID:    uuid.New(),
+	}, "11111111-1111-1111-1111-111111111111"))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", w.Code, w.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body decode: %v", err)
+	}
+	if body["status"] != "kill issued" || body["transition"] != "Canceling" {
+		t.Fatalf("body = %v, want kill issued/Canceling for an entered cancel", body)
 	}
 }

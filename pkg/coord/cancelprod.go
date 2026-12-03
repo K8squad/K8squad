@@ -37,6 +37,7 @@ package coord
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -229,4 +230,62 @@ func cancelRunIDFor(ctx context.Context, q interface {
 
 func isCancelTerminalStep(step string) bool {
 	return step == "succeeded" || step == "failed" || step == "cancelled"
+}
+
+// ReconcileTerminalLane settles the BOARD lane of a work item whose claim is
+// already terminal (ISI-8155). Kill is the console's own remediation verb,
+// but CancelEnter refuses a terminal claim (AC5 — never resurrect), so a
+// ticket left in_progress with a terminal run linked — settle deliberately
+// leaves a succeeded card in_progress awaiting the human's move — answered
+// 200 "kill issued" while the read model never moved, and the wedge was
+// unrecoverable from the UI. This is the reconcile half: ONE transaction
+// co-committing the same guarded lane move settle.go performs for a cancelled
+// run (cancelled — a human-initiated kill is done for good, ISI-4489/Q3;
+// WHERE state = 'in_progress', never clobbering a human move) with its §6.5
+// state_transition audit row. Returns whether the lane moved — false means
+// the ticket was not in_progress (already settled or human-moved): that is
+// respected, nothing is written.
+func (s *ProdCancelStore) ReconcileTerminalLane(ctx context.Context, workItemID, principal, observedStep string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("coord.ProdCancelStore.ReconcileTerminalLane: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }() // no-op after Commit
+
+	runID := cancelRunIDFor(ctx, tx, workItemID)
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE coord.work_item
+		   SET state = 'cancelled', updated_at = now()
+		 WHERE id = $1::uuid AND state = 'in_progress'`,
+		workItemID)
+	if err != nil {
+		return false, fmt.Errorf("coord.ProdCancelStore.ReconcileTerminalLane: lane: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		// Not in_progress — a human move or a later engine settle raced ahead:
+		// respect it, write nothing (the deferred rollback drops the tx).
+		return false, nil
+	}
+
+	payload, err := json.Marshal(map[string]string{
+		"reason": "kill_reconciled",
+		"step":   observedStep,
+	})
+	if err != nil {
+		return false, fmt.Errorf("coord.ProdCancelStore.ReconcileTerminalLane: payload: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO coord.audit_log
+		       (work_item_id, run_id, event_type, principal,
+		        from_state, to_state, payload)
+		VALUES ($1::uuid, NULLIF($2,'')::uuid, 'state_transition', $3,
+		        'in_progress', 'cancelled', $4::jsonb)`,
+		workItemID, runID, principal, string(payload)); err != nil {
+		return false, fmt.Errorf("coord.ProdCancelStore.ReconcileTerminalLane: audit: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("coord.ProdCancelStore.ReconcileTerminalLane: commit: %w", err)
+	}
+	return true, nil
 }

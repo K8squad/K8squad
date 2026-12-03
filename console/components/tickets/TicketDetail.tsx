@@ -124,6 +124,7 @@ import {
   ambientRunId,
 } from "@/lib/tickets/useTicketRunStream";
 import { useActiveRunDiscovery } from "@/lib/tickets/useActiveRunDiscovery";
+import { useRunPresence } from "@/lib/tickets/useRunPresence";
 import type { LiveThinkingRow } from "@/lib/tickets/thread";
 import { DispatchPendingCard } from "./DispatchPendingCard";
 import { TicketWorkingIndicator } from "./TicketWorkingIndicator";
@@ -1328,7 +1329,19 @@ function Composer({
   // observed or after a 10s timeout (so a no-op comment never permanently wedges).
   const [runOptimistic, setRunOptimistic] = useState(false);
   const runOptimisticTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const threadRunActive = runId !== "" && isRunningState(runState);
+  // ISI-8155 (ISI-8105 ticket-surface residual): the read-model pair (running
+  // lane + linked RunID) alone must not latch the run lock. Settle
+  // DELIBERATELY leaves a succeeded ticket in_progress awaiting the human's
+  // move to done, so a terminal run linked to a running lane disabled this
+  // composer forever — "comments disabled for no reason" on the exact ticket
+  // the board reported. Presence-confirmed and fail-open, the same treatment
+  // #1118 gave the discussion surface (lib/discussion/working.ts): the lock
+  // counts only while a run for this ticket is CONFIRMED live in the
+  // GET /api/runs feed (useRunPresence polls while the read model arms it);
+  // an absent/unreachable feed or an all-terminal one reads as not locked.
+  const readModelArmsRun = runId !== "" && isRunningState(runState);
+  const confirmedRunLive = useRunPresence(workItemId, readModelArmsRun);
+  const threadRunActive = readModelArmsRun && confirmedRunLive;
   const watchRunActive =
     dispatchWatch !== null &&
     dispatchWatch.state !== "succeeded" &&

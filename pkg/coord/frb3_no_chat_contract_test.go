@@ -597,18 +597,19 @@ var allowedSurface = map[string]string{
 	// release + §6.5 audit + §6.6 outbox in one txn, carries NO worker-authored
 	// content, and never opens an agent channel — kill is a human/operator custody
 	// transition on the claim, not a handoff.
-	"CancelOutcome":                "§3.3 outcome of a kill transition (accepted|conflict|terminal|missing)",
-	"CancelAccepted":               "§3.3 outcome: claim moved to cancelling (fence bumped, checkout released)",
-	"CancelConflict":               "§3.3 outcome: expected fence no longer held (retry lap / concurrent kill)",
-	"CancelTerminal":               "§3.3 outcome: Run already terminal — kill is a no-op",
-	"CancelMissing":                "§3.3 outcome: no claim row exists for the work item",
-	"CancelState":                  "§3.3 claim snapshot the kill API reads before entering (fence/step/holder)",
-	"ProdCancelStore":              "§3.3 operator-kill custody store bound to coord.claim",
-	"NewProdCancelStore":           "§3.3 constructor (uuid-keyed kill store)",
-	"ProdCancelStore.State":        "§3.3 read the claim snapshot before a kill (fence-first precondition)",
-	"ProdCancelStore.CancelEnter":  "§3.3 fence-first running-ish → cancelling (kill-side entry)",
-	"ProdCancelStore.CancelFinish": "§3.3 guarded cancelling → cancelled after teardown (operator-side finish)",
-	"ProdCancelStore.Due":          "§3.3 list work items parked at cancelling (the kill sweep's backlog)",
+	"CancelOutcome":                         "§3.3 outcome of a kill transition (accepted|conflict|terminal|missing)",
+	"CancelAccepted":                        "§3.3 outcome: claim moved to cancelling (fence bumped, checkout released)",
+	"CancelConflict":                        "§3.3 outcome: expected fence no longer held (retry lap / concurrent kill)",
+	"CancelTerminal":                        "§3.3 outcome: Run already terminal — kill is a no-op",
+	"CancelMissing":                         "§3.3 outcome: no claim row exists for the work item",
+	"CancelState":                           "§3.3 claim snapshot the kill API reads before entering (fence/step/holder)",
+	"ProdCancelStore":                       "§3.3 operator-kill custody store bound to coord.claim",
+	"NewProdCancelStore":                    "§3.3 constructor (uuid-keyed kill store)",
+	"ProdCancelStore.State":                 "§3.3 read the claim snapshot before a kill (fence-first precondition)",
+	"ProdCancelStore.CancelEnter":           "§3.3 fence-first running-ish → cancelling (kill-side entry)",
+	"ProdCancelStore.CancelFinish":          "§3.3 guarded cancelling → cancelled after teardown (operator-side finish)",
+	"ProdCancelStore.Due":                   "§3.3 list work items parked at cancelling (the kill sweep's backlog)",
+	"ProdCancelStore.ReconcileTerminalLane": "§6.5 kill reconciliation: settle a wedged in-progress work-item lane in one tx when all Run CRs are terminal — custody op (ISI-8155)",
 
 	// ADR-0020 (ISI-4348-S1) durable a2a follow-settlement marker: a custody
 	// annotation on coord.a2a_dispatch + its §6.5 audit, NOT an agent-to-agent
