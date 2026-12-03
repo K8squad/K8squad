@@ -59,7 +59,14 @@ import {
   RosterError,
   RosterLoading,
 } from "@/components/agents/roster/StateViews";
-import { loadRoster, type Roster, type RosterAgent } from "@/lib/agents/roster";
+import {
+  loadRoster,
+  type Roster,
+  type RosterAgent,
+  type RosterSelection,
+} from "@/lib/agents/roster";
+import { NodeDetail } from "@/components/agents/roster/NodeDetail";
+import { DetailDrawer } from "./DetailDrawer";
 import {
   agentRolePut,
   fetchAgentDetail,
@@ -119,6 +126,30 @@ const BUILD_STEPS = [
   { n: 3, label: "Save" },
 ] as const;
 
+/** Accessible name for the detail drawer — the selected node's display name. */
+function selectionTitle(
+  selection: RosterSelection,
+  roster: Roster | null,
+): string {
+  if (selection == null) return "Details";
+  switch (selection.kind) {
+    case "role":
+      return selection.name;
+    case "skill":
+      return selection.name;
+    case "orgDefault":
+      return "Default model";
+    case "team":
+      return roster?.teams.find((t) => t.uid === selection.uid)?.name ?? "Team";
+    case "agent":
+      return (
+        roster?.teams
+          .flatMap((t) => t.agents)
+          .find((a) => a.id === selection.id)?.name ?? "Agent"
+      );
+  }
+}
+
 export interface TeamBuilderShellProps {
   /** Admin cross-squad selector (the ?team= act-as-team seam); tenants omit it. */
   team?: string;
@@ -140,6 +171,13 @@ export function TeamBuilderShell({
   const [projection, setProjection] = useState<TeamBuilderProjection | null>(
     null,
   );
+  /**
+   * The single lifted detail selection (ISI-8139; approved design ISI-8126
+   * Rev 2.3). A Hierarchy role card, a bound-agent chip, and an Agents-tab row
+   * all set this; the shell-level DetailDrawer renders NodeDetail for it. One
+   * detail surface over any tab, superseding the inline Agents two-pane.
+   */
+  const [selection, setSelection] = useState<RosterSelection>(null);
   /**
    * The raw roster (ISI-8082, Rev 2.2 A): the ONE assignment dataset. The
    * projection derives from it; the Agents tab renders it directly — two
@@ -209,6 +247,13 @@ export function TeamBuilderShell({
       });
     return () => controller.abort();
   }, [effectiveTeam, nonce]);
+
+  // ISI-8139: a scope switch can strand the drawer on a node from the old
+  // team's roster — close it. A save-triggered reload (nonce++) keeps it open,
+  // so this keys on effectiveTeam only, not nonce.
+  useEffect(() => {
+    setSelection(null);
+  }, [effectiveTeam]);
 
   /** Role name/ref -> engine role id (Fix jumps resolve server-named nodes). */
   const roleIdByName = useMemo(() => {
@@ -691,6 +736,7 @@ export function TeamBuilderShell({
               agentsByRole={projection.agentsByRole}
               skillsByRole={projection.skillsByRole}
               onSetManager={onSetManager}
+              onSelect={setSelection}
             />
           ))}
         {activeTab === "processes" &&
@@ -738,6 +784,8 @@ export function TeamBuilderShell({
             roleWrite={roleWrite ?? undefined}
             roleContext={agentRoleContext}
             onViewInTree={onViewInTree}
+            selection={selection}
+            onSelect={setSelection}
           />
         )}
       </div>
@@ -749,6 +797,33 @@ export function TeamBuilderShell({
           onFix={onFixFromGate}
         />
       )}
+      {/*
+        ISI-8139 (approved design ISI-8126 Rev 2.3): the ONE shell-level detail
+        drawer, mounted over any tab and driven by the lifted `selection`. A
+        role card, a bound-agent chip (both Hierarchy) and an Agents row all
+        open it; it hosts the surviving NodeDetail pane unchanged for role and
+        agent. A save inside bumps the nonce so the projection (chips,
+        effective-model readouts) refreshes live while the drawer stays open.
+      */}
+      <DetailDrawer
+        open={selection != null}
+        onClose={() => setSelection(null)}
+        title={selectionTitle(selection, rosterState)}
+      >
+        {selection != null &&
+          (rosterState != null ? (
+            <NodeDetail
+              roster={rosterState}
+              selection={selection}
+              team={effectiveTeam}
+              onRosterChanged={() => setNonce((n) => n + 1)}
+            />
+          ) : (
+            <p className="muted" role="status">
+              Refreshing…
+            </p>
+          ))}
+      </DetailDrawer>
     </div>
   );
 }

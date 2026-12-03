@@ -135,4 +135,67 @@ describe("HierarchyView", () => {
     expect(ghosts).toHaveLength(2);
     expect(screen.getByText("Ada")).toBeDefined();
   });
+
+  // ── ISI-8139: role card + bound-agent chip open the shell drawer ──────────
+  it("selects the role when a role card is clicked (opens the role drawer)", () => {
+    const onSelect = vi.fn();
+    render(<HierarchyView roles={validTeam} onSelect={onSelect} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open details for VP" }),
+    );
+    expect(onSelect).toHaveBeenCalledWith({ kind: "role", name: "VP" });
+  });
+
+  it("selects the role from the keyboard (Enter on a focused card)", () => {
+    const onSelect = vi.fn();
+    render(<HierarchyView roles={validTeam} onSelect={onSelect} />);
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "Open details for IC" }),
+      { key: "Enter" },
+    );
+    expect(onSelect).toHaveBeenCalledWith({ kind: "role", name: "IC" });
+  });
+
+  it("selects the AGENT (not the role) when a bound-agent chip is clicked", () => {
+    const onSelect = vi.fn();
+    render(
+      <HierarchyView
+        roles={validTeam}
+        agentsByRole={{ vp: [{ id: "a1", name: "Ada" }] }}
+        onSelect={onSelect}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open details for Ada" }),
+    );
+    // Stop-propagation means the chip selects the agent, not VP beneath it.
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith({ kind: "agent", id: "a1" });
+  });
+
+  it("does not select the role when the Change-manager menu is used", () => {
+    const onSelect = vi.fn();
+    const onSetManager = vi.fn();
+    render(
+      <HierarchyView
+        roles={validTeam}
+        onSelect={onSelect}
+        onSetManager={onSetManager}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change manager for VP" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "CEO" }));
+    expect(onSetManager).toHaveBeenCalledWith("vp", "ceo");
+    // The menu trigger + item stop propagation — no stray role selection.
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("keeps role cards non-interactive when no drawer is wired (no onSelect)", () => {
+    render(<HierarchyView roles={validTeam} />);
+    expect(
+      screen.queryByRole("button", { name: "Open details for VP" }),
+    ).toBeNull();
+  });
 });

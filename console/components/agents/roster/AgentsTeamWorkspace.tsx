@@ -77,6 +77,17 @@ export interface AgentsTeamWorkspaceProps {
   onSetAgentRole?: (agent: RosterAgent, roleName: string) => void;
   /** In-flight/error role-picker write state, when any. */
   roleWrite?: RoleWriteState;
+  /**
+   * Shell-driven selection (ISI-8139; approved design ISI-8126 Rev 2.3): when
+   * the Team Builder shell owns the detail drawer it passes `onSelect` so a
+   * rail row routes its selection UP to the shell instead of this workspace
+   * rendering its own `.roster-workspace__detail` pane. `selection` is then
+   * the shell's lifted state (so the active row stays highlighted). When
+   * `onSelect` is absent the workspace runs standalone — it keeps its own
+   * selection state and the inline master-detail two-pane.
+   */
+  selection?: RosterSelection;
+  onSelect?: (selection: RosterSelection) => void;
 }
 
 export function AgentsTeamWorkspace({
@@ -87,9 +98,16 @@ export function AgentsTeamWorkspace({
   onViewInTree,
   onSetAgentRole,
   roleWrite,
+  selection: shellSelection,
+  onSelect: shellOnSelect,
 }: AgentsTeamWorkspaceProps) {
   const [selfState, setSelfState] = useState<LoadState>({ kind: "loading" });
-  const [selection, setSelection] = useState<RosterSelection>(null);
+  // One detail surface (ISI-8139): when the shell drives the drawer it owns the
+  // selection; otherwise this workspace keeps its own for the inline two-pane.
+  const [localSelection, setLocalSelection] = useState<RosterSelection>(null);
+  const drawerMode = shellOnSelect != null;
+  const selection = drawerMode ? (shellSelection ?? null) : localSelection;
+  const setSelection = drawerMode ? shellOnSelect : setLocalSelection;
   // `nonce` forces a reload on Retry — and after any inline-editor save — without threading the
   // abort controller through state. Used only on the self-load path.
   const [nonce, setNonce] = useState(0);
@@ -129,9 +147,15 @@ export function AgentsTeamWorkspace({
       : null;
   if (active == null) return <RosterLoading />;
 
+  // ISI-8139: in drawer mode the shell hosts the single detail surface, so this
+  // workspace is rail-only — no inline `.roster-workspace__detail` pane.
   const workspaceClass = [
     "roster-workspace",
-    selection ? "roster-workspace--detail-open" : "roster-workspace--rail-only",
+    drawerMode
+      ? "roster-workspace--rail-only roster-workspace--drawer"
+      : selection
+        ? "roster-workspace--detail-open"
+        : "roster-workspace--rail-only",
   ].join(" ");
 
   return (
@@ -145,28 +169,35 @@ export function AgentsTeamWorkspace({
         onSetAgentRole={onSetAgentRole}
         roleWrite={roleWrite}
       />
-      <div className="roster-workspace__detail">
-        {selection ? (
-          <>
-            {/* Mobile back affordance — hidden on desktop via CSS (display:none at >768px) */}
-            <button
-              className="roster-back-btn"
-              onClick={() => setSelection(null)}
-              aria-label="Back to agent list"
-            >
-              ← Back
-            </button>
-            <NodeDetail
-              roster={active}
-              selection={selection}
-              team={team}
-              onRosterChanged={retry}
-            />
-          </>
-        ) : (
-          <DetailPlaceholder />
-        )}
-      </div>
+      {/*
+        One detail surface (ISI-8139): the inline two-pane only renders
+        standalone. When the Team Builder shell drives the drawer, the detail
+        lives there — the rail just routes selection up.
+      */}
+      {!drawerMode && (
+        <div className="roster-workspace__detail">
+          {selection ? (
+            <>
+              {/* Mobile back affordance — hidden on desktop via CSS (display:none at >768px) */}
+              <button
+                className="roster-back-btn"
+                onClick={() => setSelection(null)}
+                aria-label="Back to agent list"
+              >
+                ← Back
+              </button>
+              <NodeDetail
+                roster={active}
+                selection={selection}
+                team={team}
+                onRosterChanged={retry}
+              />
+            </>
+          ) : (
+            <DetailPlaceholder />
+          )}
+        </div>
+      )}
     </div>
   );
 }
