@@ -29,6 +29,7 @@ import {
   type AgentRoleContextEntry,
   type RoleWriteState,
 } from "./RosterRail";
+import type { RosterOrgHierarchy } from "@/lib/team-builder";
 import {
   DetailPlaceholder,
   RosterEmpty,
@@ -78,6 +79,14 @@ export interface AgentsTeamWorkspaceProps {
   /** In-flight/error role-picker write state, when any. */
   roleWrite?: RoleWriteState;
   /**
+   * The role-based ORG hierarchy (ISI-8141): supplied by the Team Builder
+   * shell so the rail's ORG axis mirrors the Hierarchy tab (agents under
+   * their role, roles nested per reportsTo). Forwarded verbatim to the rail;
+   * absent on the standalone surface (which keeps the flat Teams ▸ Agents
+   * tree).
+   */
+  orgHierarchy?: RosterOrgHierarchy;
+  /**
    * Shell-driven selection (ISI-8139; approved design ISI-8126 Rev 2.3): when
    * the Team Builder shell owns the detail drawer it passes `onSelect` so a
    * rail row routes its selection UP to the shell instead of this workspace
@@ -98,6 +107,7 @@ export function AgentsTeamWorkspace({
   onViewInTree,
   onSetAgentRole,
   roleWrite,
+  orgHierarchy,
   selection: shellSelection,
   onSelect: shellOnSelect,
 }: AgentsTeamWorkspaceProps) {
@@ -168,6 +178,7 @@ export function AgentsTeamWorkspace({
         onViewInTree={onViewInTree}
         onSetAgentRole={onSetAgentRole}
         roleWrite={roleWrite}
+        orgHierarchy={orgHierarchy}
       />
       {/*
         One detail surface (ISI-8139): the inline two-pane only renders

@@ -5596,6 +5596,12 @@ a:hover {
   color: var(--text-2);
   font-size: 12px;
 }
+/* ISI-8141: CEO-root crown on the role-based ORG tree's root row. */
+.roster-rail__crown {
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-size: 12px;
+}
 .roster-rail__label {
   flex: 1 1 auto;
   overflow: hidden;
