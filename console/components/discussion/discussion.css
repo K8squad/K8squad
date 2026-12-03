@@ -354,6 +354,41 @@
   opacity: 0.6;
 }
 
+/* ISI-8108 (WS-2 of ISI-8105) — queued-comment rows: comments accepted while a
+   genuine run is live, held client-side, one row per comment with Interrupt
+   (reuse of the KillRun primitive) and Cancel controls. */
+.ksq-composer__queue {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ksq-composer__queued-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+}
+.ksq-composer__queued-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ksq-composer__queued-cancel {
+  flex: none;
+  font-size: 12px;
+}
+
 /* ISI-4929: @-mention popover (§4.3) + direct-audience chip (§4.2). */
 .ksq-chip--direct {
   font-size: 11px;

@@ -22,7 +22,7 @@
 //
 // Still a COLLABORATION surface only: no custody verb rides this form.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   buildPostBody,
   canSubmit,
@@ -66,8 +66,18 @@ export interface DirectTarget {
 export interface ComposerProps {
   /** When set, this composer replies in-thread to the given parent message. */
   parentId?: string | null;
-  /** Receives the exact wire body — `{ body, parentId?, audience? }`, never any author. */
-  onPost: (body: PostMessageBody) => void | Promise<void>;
+  /**
+   * Receives the exact wire body — `{ body, parentId?, audience? }`, never any
+   * author. The optional second argument (ISI-8108) lets a HELD comment replay
+   * under the same Idempotency-Key across flush retries: the key is minted
+   * when the comment is queued and reused on every attempt, so a retry racing
+   * an already-committed post collapses to that one stored message
+   * server-side (internal/discussion/handler.go postMessage replay).
+   */
+  onPost: (
+    body: PostMessageBody,
+    opts?: { idempotencyKey?: string },
+  ) => void | Promise<void>;
   placeholder?: string;
   /**
    * Roster agents offered as direct targets (ISI-4929). Absent/empty ⇒ no
@@ -86,12 +96,14 @@ export interface ComposerProps {
   /**
    * ISI-7906 (WS-B of ISI-7893, Layer 1b + 2): room-level "an agent run
    * triggered here is live" bit, derived by DiscussionRoom from
-   * `hasActiveWork(working)` (lib/discussion/working.ts). True ⇒ the submit
-   * button stays disabled with run-aware copy and the interrupt affordance
-   * shows — the discussion surface does NOT dedupe human double-clicks server
-   * side (each click mints a NEW message id, so dispatch idempotency on
-   * (MessageID, AgentName) does not catch it), so the composer is the lock.
-   * Absent/false ⇒ the composer posts normally.
+   * `hasActiveWork(working)` (lib/discussion/working.ts). Since ISI-8108
+   * (WS-2 of ISI-8105) this no longer hard-disables the composer: while true
+   * a submit is ACCEPTED and HELD in the client-side queue (see
+   * `QueuedComment` below) and posted verbatim when the run ends or is
+   * interrupted, so Cancel can still discard a comment that has not left the
+   * browser yet. The double-click dedupe the flag originally answered is now
+   * carried by the `sending` lock alone. Absent/false ⇒ the composer posts
+   * normally.
    */
   activeRun?: boolean;
   /**
@@ -102,9 +114,30 @@ export interface ComposerProps {
    * correlation. When present the interrupt reuses `<KillRun>`; when absent (an
    * agent turn is live but its run has not been identified yet) the interrupt
    * renders DISABLED with a tooltip rather than hiding it, so there is never a
-   * "no way to stop it" dead end. Only meaningful while `activeRun` is true.
+   * "no way to stop it" dead end. Since ISI-8108 the queued rows below key
+   * their per-message Interrupt on the same id (flushing the held comments
+   * once the kill POST is accepted). Only meaningful while `activeRun` is
+   * true.
    */
   interruptWorkItem?: string | null;
+}
+
+/**
+ * ISI-8108 (WS-2 of ISI-8105): one comment ACCEPTED while a genuine run is
+ * live and held client-side instead of posted. `key` is the stable
+ * client-side id (list key + test targeting) that doubles as the
+ * Idempotency-Key the flush replays under; `body` is the exact wire body
+ * captured at submit time, posted verbatim on flush.
+ */
+export interface QueuedComment {
+  key: string;
+  body: PostMessageBody;
+}
+
+let queuedSeq = 0;
+function nextQueuedKey(): string {
+  queuedSeq += 1;
+  return `queued-${queuedSeq}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 const MENTION_DEBOUNCE_MS = 200;
@@ -128,6 +161,15 @@ export function Composer({
   // (DiscussionRoom#post) awaits the write THEN seeds the working watch, so by
   // the time `sending` clears a dispatched run already holds the button down.
   const [sending, setSending] = useState(false);
+  // ISI-8108 (WS-2 of ISI-8105): comments accepted while a genuine run is
+  // live, held client-side. `queuedRef` mirrors `queued` so the flush drain
+  // and the cancel filter mutate the queue without racing a stale render
+  // closure, and `flushingRef` makes the flush single-flight — the drain
+  // loop re-reads the ref, so comments queued while a flush is in flight
+  // join the SAME drain instead of waiting for another trigger.
+  const [queued, setQueued] = useState<QueuedComment[]>([]);
+  const queuedRef = useRef<QueuedComment[]>([]);
+  const flushingRef = useRef(false);
   const [audience, setAudience] = useState<Audience>({ kind: "party" });
   const [suggestions, setSuggestions] = useState<MentionSuggestion[]>([]);
   const [mentionLoading, setMentionLoading] = useState(false);
@@ -160,12 +202,14 @@ export function Composer({
     audience,
     references: refs,
   };
-  // ISI-7906 (WS-B, Layers 1+2): the button is disabled for a blank body (the
-  // original gate), while a post is in flight (`sending`), AND while a run this
-  // room triggered is still live (`activeRun`). A slash command still runs off
-  // the open command menu's keyboard path even when the button is down.
-  const runBusy = sending || Boolean(activeRun);
-  const disabled = !canSubmit(input) || runBusy;
+  // ISI-7906 (WS-B, Layer 1) + ISI-8108 (WS-2 of ISI-8105): the button is
+  // disabled for a blank body (the original gate) and while a post is in
+  // flight (`sending`) — the double-click lock. It is NO LONGER disabled
+  // while a run this room triggered is live: a live run means a submit QUEUES
+  // (see `submit`), it does not mean the composer locks. A slash command
+  // still runs off the open command menu's keyboard path even when the button
+  // is down.
+  const disabled = !canSubmit(input) || sending;
 
   // Debounced mention query: fires only while a live trigger fragment is open.
   // A `#` trigger scopes the shown suggestions to work_item (ticket) rows.
@@ -318,6 +362,41 @@ export function Composer({
     }
   };
 
+  // ISI-8108 (WS-2 of ISI-8105): post every held comment, in order, exactly
+  // once per item. Triggered when the live run ends (the effect below) or
+  // when a queued row's Interrupt kill is accepted (KillRun onKilled). A
+  // failed post stops the drain and re-queues the item together with
+  // everything behind it — nothing is silently dropped — and the retry reuses
+  // the SAME Idempotency-Key, so it collapses server-side if the failed
+  // attempt actually committed.
+  const flushQueued = useCallback(async () => {
+    if (flushingRef.current) return;
+    flushingRef.current = true;
+    try {
+      for (;;) {
+        const items = queuedRef.current;
+        if (items.length === 0) return;
+        const [head, ...rest] = items;
+        queuedRef.current = rest;
+        setQueued(rest);
+        try {
+          await onPost(head.body, { idempotencyKey: head.key });
+        } catch {
+          queuedRef.current = [head, ...queuedRef.current];
+          setQueued(queuedRef.current);
+          return;
+        }
+      }
+    } finally {
+      flushingRef.current = false;
+    }
+  }, [onPost]);
+
+  // The run ended (naturally, or killed from elsewhere): deliver the queue.
+  useEffect(() => {
+    if (!activeRun) void flushQueued();
+  }, [activeRun, flushQueued]);
+
   const submit = async () => {
     // Intercept a bare slash command (e.g. `/reset`) BEFORE any post — it runs
     // the command, never posts the literal text (ISI-5674 WS-D, plan §WS-D.1).
@@ -335,6 +414,25 @@ export function Composer({
     // failed post re-enables the composer (the button does not wedge on error),
     // while a successful post that dispatched a run hands the lock to `activeRun`.
     if (sending) return;
+    // ISI-8108 (WS-2 of ISI-8105): while a GENUINE run is live the comment is
+    // ACCEPTED, not posted — held in the client-side queue and posted
+    // verbatim when the run ends or is interrupted (see `flushQueued`).
+    // Nothing has left the browser yet, which is exactly what makes the
+    // queued Cancel a REAL discard (the backend commits posts unconditionally;
+    // there is no un-post). The editor clears so the human can keep typing.
+    if (activeRun) {
+      const item: QueuedComment = {
+        key: nextQueuedKey(),
+        body: buildPostBody(input),
+      };
+      queuedRef.current = [...queuedRef.current, item];
+      setQueued(queuedRef.current);
+      setBody("");
+      setRefs([]);
+      setMentionOpen(false);
+      setCommandOpen(false);
+      return;
+    }
     setSending(true);
     try {
       await onPost(buildPostBody(input));
@@ -415,19 +513,24 @@ export function Composer({
           aria-describedby={activeRun ? "composer-run-status" : undefined}
           title={
             activeRun
-              ? "An agent run is in progress — wait for it to finish or interrupt it."
+              ? "An agent run is in progress — your comment will queue and post when it ends."
               : undefined
           }
         >
           {sending ? "Posting…" : parentId ? "Reply" : "Post"}
         </button>
       </div>
-      {/* ISI-7906 (WS-B, Layers 2+3) — while a run this room triggered is live,
-          the submit button stays disabled (above) and this region explains why
-          and offers the interrupt. The interrupt reuses the work-item-scoped
-          <KillRun> when the run's work-item id has been resolved from the
-          overview feed; until then it renders DISABLED with a tooltip rather
-          than hiding — never a "no way to stop it" dead end (plan §7). */}
+      {/* ISI-7906 (WS-B, Layers 2+3), revised by ISI-8108 (WS-2 of ISI-8105):
+          while a run this room triggered is live this region explains the
+          queueing behaviour. The submit button is no longer disabled —
+          comments queue below. With nothing queued the banner itself carries
+          the interrupt affordance (the pre-ISI-8108 behaviour); once comments
+          ARE queued, each row carries its own Interrupt/Cancel controls and
+          the banner stays pure status. The interrupt always reuses the
+          work-item-scoped <KillRun> when the run's work-item id has been
+          resolved from the overview feed; until then it renders DISABLED with
+          a tooltip rather than hiding — never a "no way to stop it" dead end
+          (plan §7). */}
       {activeRun ? (
         <div
           id="composer-run-status"
@@ -436,22 +539,88 @@ export function Composer({
           role="status"
         >
           <span className="ksq-composer__run-msg">
-            An agent run is in progress — wait for it to finish or interrupt it.
+            An agent run is in progress — new comments queue and post when it
+            ends.
           </span>
-          {interruptWorkItem ? (
-            <KillRun workItem={interruptWorkItem} />
-          ) : (
-            <button
-              type="button"
-              className="ksq-composer__interrupt-pending"
-              data-testid="composer-interrupt-pending"
-              disabled
-              title="Interrupt will be available once the live run is identified."
-            >
-              Interrupt
-            </button>
-          )}
+          {queued.length === 0 ? (
+            interruptWorkItem ? (
+              <KillRun workItem={interruptWorkItem} />
+            ) : (
+              <button
+                type="button"
+                className="ksq-composer__interrupt-pending"
+                data-testid="composer-interrupt-pending"
+                disabled
+                title="Interrupt will be available once the live run is identified."
+              >
+                Interrupt
+              </button>
+            )
+          ) : null}
         </div>
+      ) : null}
+      {/* ISI-8108 (WS-2 of ISI-8105) — the queued-comment state that replaces
+          the old hard-disable: every comment held while a run is live renders
+          here with per-message controls. Cancel DISCARDS it (nothing has left
+          the browser yet). Interrupt reuses the same work-item-scoped
+          <KillRun> kill primitive the banner offers — armed per row, labelled
+          Interrupt — and flushes the whole queue once the kill POST is
+          accepted, so the comment is delivered for the next run to re-read.
+          While the live run's work-item id is unresolved the row's interrupt
+          renders DISABLED with a tooltip rather than hiding. */}
+      {queued.length > 0 ? (
+        <ul
+          className="ksq-composer__queue"
+          data-testid="composer-queue"
+          aria-label="Queued comments"
+        >
+          {queued.map((item) => (
+            <li
+              key={item.key}
+              className="ksq-composer__queued-item"
+              data-testid="composer-queued-item"
+            >
+              <span
+                className="ksq-composer__queued-preview"
+                data-testid="composer-queued-preview"
+              >
+                {item.body.body}
+              </span>
+              {interruptWorkItem ? (
+                <KillRun
+                  workItem={interruptWorkItem}
+                  label="Interrupt"
+                  onKilled={() => {
+                    void flushQueued();
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="ksq-composer__interrupt-pending"
+                  data-testid="composer-queued-interrupt-pending"
+                  disabled
+                  title="Interrupt will be available once the live run is identified."
+                >
+                  Interrupt
+                </button>
+              )}
+              <button
+                type="button"
+                className="ksq-composer__queued-cancel"
+                data-testid="composer-queued-cancel"
+                onClick={() => {
+                  queuedRef.current = queuedRef.current.filter(
+                    (q) => q.key !== item.key,
+                  );
+                  setQueued(queuedRef.current);
+                }}
+              >
+                Cancel
+              </button>
+            </li>
+          ))}
+        </ul>
       ) : null}
       {composeMode === "write" && commandOpen ? (
         <SlashCommandMenu
