@@ -30,6 +30,11 @@ import {
   type RosterSelection,
   type RosterTeam,
 } from "@/lib/agents/roster";
+import {
+  filterOrgHierarchy,
+  type RosterOrgHierarchy,
+  type RosterOrgRoleNode,
+} from "@/lib/team-builder";
 
 // Node-type glyphs — plain unicode so the rail needs no icon dependency and stays theme-invariant.
 // Decorative (aria-hidden): the row's text label is the accessible name.
@@ -292,6 +297,120 @@ function TeamGroup({
   );
 }
 
+/**
+ * Shared bundle of the agent-row write/bridge props threaded unchanged from the
+ * shell down through each ORG container (TeamGroup / OrgRoleNode) to AgentRow.
+ */
+interface AgentRowThread {
+  roleContextByRole?: Map<string, AgentRoleContextEntry>;
+  onViewInTree?: (roleName: string) => void;
+  onSetAgentRole?: (agent: RosterAgent, roleName: string) => void;
+  roleOptions?: string[];
+  roleWrite?: RoleWriteState;
+}
+
+/** Render one agent as a rail row with the shell's bridge/write props applied. */
+function agentRow(
+  agent: RosterAgent,
+  sel: RosterSelection,
+  onSelect: (s: RosterSelection) => void,
+  thread: AgentRowThread,
+) {
+  return (
+    <AgentRow
+      agent={agent}
+      selected={isSelected(sel, agent)}
+      onSelect={() => onSelect({ kind: "agent", id: agent.id })}
+      roleContext={
+        agent.role != null
+          ? thread.roleContextByRole?.get(agent.role)
+          : undefined
+      }
+      onViewInTree={thread.onViewInTree}
+      onSetAgentRole={thread.onSetAgentRole}
+      roleOptions={thread.roleOptions}
+      roleWrite={
+        thread.roleWrite?.agentId === agent.id ? thread.roleWrite : undefined
+      }
+    />
+  );
+}
+
+/**
+ * One role in the role-based ORG tree (ISI-8141): a selectable role row with a
+ * disclosure twisty, the agents filling it nested beneath, then its direct-
+ * report roles nested recursively. The CEO root carries a crown. This is the
+ * rail's mirror of the Hierarchy tab's org chart — same engine derivation, so
+ * the two surfaces order identically.
+ */
+function OrgRoleNode({
+  node,
+  sel,
+  onSelect,
+  thread,
+}: {
+  node: RosterOrgRoleNode;
+  sel: RosterSelection;
+  onSelect: (s: RosterSelection) => void;
+  thread: AgentRowThread;
+}) {
+  const [open, setOpen] = useState(true);
+  const roleSelected =
+    sel != null && sel.kind === "role" && sel.name === node.roleName;
+  const hasChildren = node.agents.length > 0 || node.children.length > 0;
+  return (
+    <li className="roster-rail__node">
+      <div className="roster-rail__twisty-row">
+        <button
+          type="button"
+          className="roster-rail__twisty"
+          aria-expanded={open}
+          aria-label={
+            open ? `Collapse ${node.roleName}` : `Expand ${node.roleName}`
+          }
+          onClick={() => setOpen((o) => !o)}
+          disabled={!hasChildren}
+        >
+          {hasChildren ? (open ? "▾" : "▸") : "·"}
+        </button>
+        <button
+          type="button"
+          className={`roster-rail__row roster-rail__row--role${roleSelected ? " is-selected" : ""}`}
+          aria-current={roleSelected ? "true" : undefined}
+          onClick={() => onSelect({ kind: "role", name: node.roleName })}
+        >
+          {node.isCeo && (
+            <span className="roster-rail__crown" aria-hidden="true">
+              ♛
+            </span>
+          )}
+          <span className="roster-rail__icon" aria-hidden="true">
+            {ICON.role}
+          </span>
+          <span className="roster-rail__label">{node.roleName}</span>
+          <CountBadge n={node.agents.length} />
+        </button>
+      </div>
+      {open && hasChildren ? (
+        <ul className="roster-rail__children">
+          {node.agents.map((a) => (
+            <li key={a.id}>{agentRow(a, sel, onSelect, thread)}</li>
+          ))}
+          {node.children.map((child) => (
+            <OrgRoleNode
+              key={child.roleId}
+              node={child}
+              sel={sel}
+              onSelect={onSelect}
+              thread={thread}
+            />
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
 /** A flat library row (Role or Skill) with a node-type icon. */
 function LibraryRow({
   icon,
@@ -329,10 +448,18 @@ export function RosterRail({
   onViewInTree,
   onSetAgentRole,
   roleWrite,
+  orgHierarchy,
 }: {
   roster: Roster;
   selection: RosterSelection;
   onSelect: (s: RosterSelection) => void;
+  /**
+   * The role-based ORG hierarchy (ISI-8141): supplied by the Team Builder
+   * shell so the ORG axis mirrors the Hierarchy tab — agents nested under
+   * their role, roles nested per reportsTo, CEO at the root. When absent the
+   * rail keeps the flat Teams ▸ Agents disclosure tree (standalone surface).
+   */
+  orgHierarchy?: RosterOrgHierarchy;
   /**
    * Role-bridge context (ISI-8075, redlines ISI-8073 Rev 2): supplied by the
    * Team Builder shell when the rail renders as the Agents tab — each agent
@@ -356,6 +483,20 @@ export function RosterRail({
     return new Map(roleContext.map((entry) => [entry.roleName, entry]));
   }, [roleContext]);
   const roleOptions = useMemo(() => roster.roles.map((r) => r.name), [roster]);
+  const orgView = useMemo(
+    () => (orgHierarchy ? filterOrgHierarchy(orgHierarchy, query) : null),
+    [orgHierarchy, query],
+  );
+  const agentThread = useMemo<AgentRowThread>(
+    () => ({
+      roleContextByRole,
+      onViewInTree,
+      onSetAgentRole,
+      roleOptions,
+      roleWrite,
+    }),
+    [roleContextByRole, onViewInTree, onSetAgentRole, roleOptions, roleWrite],
+  );
 
   return (
     <nav className="roster-rail" aria-label="Agents, teams, roles and skills">
@@ -372,25 +513,82 @@ export function RosterRail({
 
       <div className="roster-rail__group">
         <p className="roster-rail__group-head">Org</p>
-        <ul className="roster-rail__tree">
-          {view.teams.length ? (
-            view.teams.map((t) => (
-              <TeamGroup
-                key={t.uid}
-                team={t}
-                sel={selection}
-                onSelect={onSelect}
-                roleContextByRole={roleContextByRole}
-                onViewInTree={onViewInTree}
-                onSetAgentRole={onSetAgentRole}
-                roleOptions={roleOptions}
-                roleWrite={roleWrite}
-              />
-            ))
-          ) : (
-            <li className="roster-rail__empty muted">No matching teams</li>
-          )}
-        </ul>
+        {orgView ? (
+          // ISI-8141: the role-based hierarchy — agents under their role,
+          // roles nested per reportsTo, CEO at the root. Mirrors the
+          // Hierarchy tab (same engine derivation).
+          <ul className="roster-rail__tree">
+            {orgView.roots.length ||
+            orgView.unparented.length ||
+            orgView.unassignedAgents.length ? (
+              <>
+                {orgView.roots.map((node) => (
+                  <OrgRoleNode
+                    key={node.roleId}
+                    node={node}
+                    sel={selection}
+                    onSelect={onSelect}
+                    thread={agentThread}
+                  />
+                ))}
+                {orgView.unparented.length > 0 && (
+                  <>
+                    <li className="roster-rail__subhead muted">
+                      Unparented roles{" "}
+                      <CountBadge n={orgView.unparented.length} />
+                    </li>
+                    {orgView.unparented.map((node) => (
+                      <OrgRoleNode
+                        key={node.roleId}
+                        node={node}
+                        sel={selection}
+                        onSelect={onSelect}
+                        thread={agentThread}
+                      />
+                    ))}
+                  </>
+                )}
+                {orgView.unassignedAgents.length > 0 && (
+                  <>
+                    <li className="roster-rail__subhead muted">
+                      Unassigned agents{" "}
+                      <CountBadge n={orgView.unassignedAgents.length} />
+                    </li>
+                    {orgView.unassignedAgents.map((a) => (
+                      <li key={a.id}>
+                        {agentRow(a, selection, onSelect, agentThread)}
+                      </li>
+                    ))}
+                  </>
+                )}
+              </>
+            ) : (
+              <li className="roster-rail__empty muted">
+                No matching roles or agents
+              </li>
+            )}
+          </ul>
+        ) : (
+          <ul className="roster-rail__tree">
+            {view.teams.length ? (
+              view.teams.map((t) => (
+                <TeamGroup
+                  key={t.uid}
+                  team={t}
+                  sel={selection}
+                  onSelect={onSelect}
+                  roleContextByRole={roleContextByRole}
+                  onViewInTree={onViewInTree}
+                  onSetAgentRole={onSetAgentRole}
+                  roleOptions={roleOptions}
+                  roleWrite={roleWrite}
+                />
+              ))
+            ) : (
+              <li className="roster-rail__empty muted">No matching teams</li>
+            )}
+          </ul>
+        )}
       </div>
 
       <div className="roster-rail__group">

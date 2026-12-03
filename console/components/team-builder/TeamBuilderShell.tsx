@@ -98,8 +98,10 @@ import {
   type TeamBuilderSourceRole,
 } from "@/lib/team-builder/bff";
 import {
+  buildRosterOrgHierarchy,
   deriveTeamBuilderState,
   parseSaveRejection,
+  type RosterOrgHierarchy,
   type SaveRejection,
   type TeamProcessStep,
 } from "@/lib/team-builder";
@@ -283,6 +285,20 @@ export function TeamBuilderShell({
       };
     });
   }, [projection]);
+
+  /**
+   * The Agents-tab rail ORG hierarchy (ISI-8141): the SAME reportsTo tree the
+   * Hierarchy tab draws, derived once by the shared engine over the projection
+   * roles, with the roster's agents hung under their role. Passed to the
+   * Agents tab so its left rail mirrors the Hierarchy tab instead of the flat
+   * Teams ▸ Agents grouping. Null until both the projection and the roster are
+   * loaded.
+   */
+  const orgHierarchy = useMemo<RosterOrgHierarchy | undefined>(() => {
+    if (projection == null || rosterState == null) return undefined;
+    const agents = rosterState.teams.flatMap((t) => t.agents);
+    return buildRosterOrgHierarchy(projection.roles, agents);
+  }, [projection, rosterState]);
 
   // ── Role-picker write path (ISI-8082, Rev 2.2 A) ────────────────────────
   /**
@@ -784,6 +800,7 @@ export function TeamBuilderShell({
             roleWrite={roleWrite ?? undefined}
             roleContext={agentRoleContext}
             onViewInTree={onViewInTree}
+            orgHierarchy={orgHierarchy}
             selection={selection}
             onSelect={setSelection}
           />
