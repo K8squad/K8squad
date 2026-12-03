@@ -65,7 +65,7 @@ import {
 import {
   buildRunComments,
   displayName,
-  isRunningState,
+  isThreadRunActive,
   runCommentKey,
   type RunComment,
 } from "@/lib/tickets/runComments";
@@ -1255,6 +1255,7 @@ function Composer({
   reTriggerAgent,
   runId,
   runState,
+  runEnded,
 }: {
   // The ticket's project (namespace/name slug) — scopes the `#`-picker's work-item
   // search to this project (ISI-5214), reusing the discussion mentions endpoint.
@@ -1282,6 +1283,11 @@ function Composer({
   // an ambient run is live and lock the submit button + render KillRun.
   runId: string;
   runState: string;
+  // ISI-8164: presence-confirmed disconfirmation (fail-open). True once the
+  // ticket's per-run SSE stream has observed the holding run's terminal `ended`
+  // milestone, so a work-item read model wedged in an in-flight lane with a
+  // stale RunID no longer latches the composer disabled (see isThreadRunActive).
+  runEnded: boolean;
 }) {
   const [text, setText] = useState("");
   const [status, setStatus] = useState<ComposerStatus>({ kind: "idle" });
@@ -1328,7 +1334,9 @@ function Composer({
   // observed or after a 10s timeout (so a no-op comment never permanently wedges).
   const [runOptimistic, setRunOptimistic] = useState(false);
   const runOptimisticTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const threadRunActive = runId !== "" && isRunningState(runState);
+  // ISI-8164: fail-open — a provably-ended run (runEnded, confirmed by the
+  // per-run stream) no longer counts as active even if the read model is wedged.
+  const threadRunActive = isThreadRunActive(runId, runState, runEnded);
   const watchRunActive =
     dispatchWatch !== null &&
     dispatchWatch.state !== "succeeded" &&
@@ -1995,12 +2003,13 @@ function TicketBody({
   // already streams, so there is never a second EventSource on one run (AC4) — and
   // re-fetches the thread on the run's terminal `ended` milestone so the surface
   // resolves (durable tail materialized + running state cleared) without a refresh.
-  const ambientThinking = useTicketRunStream(
-    thread.runId,
-    thread.state,
-    dispatchWatch?.runId,
-    onCommentPosted,
-  );
+  const { thinking: ambientThinking, runEnded: ambientRunEnded } =
+    useTicketRunStream(
+      thread.runId,
+      thread.state,
+      dispatchWatch?.runId,
+      onCommentPosted,
+    );
   // ISI-5287 (child of ISI-5285): the ambient stream above + the self-dispatch ladder
   // both key off the thread read model (thread.runId/state) or this tab's own dispatch,
   // so a tab already open with NOTHING live never learns a run started afterwards — the
@@ -2588,6 +2597,7 @@ function TicketBody({
             reTriggerAgent={thread.requestedAgent ?? thread.assignee ?? ""}
             runId={thread.runId}
             runState={thread.state}
+            runEnded={ambientRunEnded}
           />
         </div>
       </footer>

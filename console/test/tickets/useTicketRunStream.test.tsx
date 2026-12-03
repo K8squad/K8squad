@@ -131,7 +131,7 @@ describe("useTicketRunStream — live tail + terminal resolve (ISI-5206)", () =>
         at: "2026-09-29T10:00:00.000Z",
       });
     });
-    expect(result.current).toEqual([
+    expect(result.current.thinking).toEqual([
       {
         author: "agent:sam",
         body: "[run run-7][tool:read/start] repo.ts",
@@ -180,7 +180,7 @@ describe("useTicketRunStream — live tail + terminal resolve (ISI-5206)", () =>
         "evt-3",
       );
     });
-    expect(result.current.map((r) => r.kind ?? "thinking")).toEqual([
+    expect(result.current.thinking.map((r) => r.kind ?? "thinking")).toEqual([
       "deliverable",
       "thinking",
       "thinking",
@@ -310,6 +310,52 @@ describe("useTicketRunStream — live final comments (ISI-7274)", () => {
         at: "2026-11-12T10:00:00.000Z",
       });
     });
-    expect(result.current).toEqual([]);
+    expect(result.current.thinking).toEqual([]);
+  });
+});
+
+// ISI-8164 (TicketDetail analogue of ISI-8105 PR#1118): the stream, not the
+// work-item read model, is the authority on whether the run is executing. Its
+// `runEnded` bit is the presence-confirmed disconfirmation the ticket composer
+// fails its ISI-7905 gate open on when the read model wedges in an in-flight
+// lane with a stale RunID.
+describe("useTicketRunStream — runEnded (ISI-8164 fail-open proof)", () => {
+  it("is false before any terminal milestone (a genuinely live run still gates)", () => {
+    const instances = stubEventSource();
+    const { result } = renderHook(() =>
+      useTicketRunStream("run-7", "in_progress", undefined, () => {}),
+    );
+    expect(result.current.runEnded).toBe(false);
+    // A thinking frame is progress, not proof of termination.
+    act(() => {
+      instances[0].emit("thinking", {
+        runId: "run-7",
+        author: "agent:sam",
+        body: "[run run-7] working",
+        at: "2026-12-03T10:00:00.000Z",
+      });
+    });
+    expect(result.current.runEnded).toBe(false);
+  });
+
+  it("flips true once the run's terminal `ended` milestone is observed", () => {
+    const instances = stubEventSource();
+    const { result } = renderHook(() =>
+      useTicketRunStream("run-7", "in_progress", undefined, () => {}),
+    );
+    act(() => {
+      instances[0].emit("ended", { run_id: "run-7", agent: "sam" });
+    });
+    expect(result.current.runEnded).toBe(true);
+  });
+
+  it("stays false when no ambient run is tailed (no stream ⇒ no proof, fail-open default off)", () => {
+    stubEventSource();
+    // Terminal lane ⇒ ambientRunId "" ⇒ the hook opens nothing, so there is
+    // no stream to prove termination and runEnded must not fabricate one.
+    const { result } = renderHook(() =>
+      useTicketRunStream("run-7", "done", undefined, () => {}),
+    );
+    expect(result.current.runEnded).toBe(false);
   });
 });

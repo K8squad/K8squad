@@ -10,6 +10,7 @@ import {
   buildRunComments,
   displayName,
   isRunningState,
+  isThreadRunActive,
 } from "@/lib/tickets/runComments";
 import type { NormalizedThread } from "@/lib/tickets/thread";
 
@@ -133,6 +134,26 @@ describe("isRunningState", () => {
     expect(isRunningState("cancelled")).toBe(false);
     expect(isRunningState("backlog")).toBe(false);
     expect(isRunningState("todo")).toBe(false);
+  });
+});
+
+describe("isThreadRunActive (ISI-8164 fail-open gate)", () => {
+  it("is active for a live run in an in-flight lane (prior behavior, no proof of end)", () => {
+    expect(isThreadRunActive("run-9", "in_progress", false)).toBe(true);
+    expect(isThreadRunActive("run-9", "in_review", false)).toBe(true);
+  });
+
+  it("is inactive with no RunID or on a terminal/intake lane", () => {
+    expect(isThreadRunActive("", "in_progress", false)).toBe(false);
+    expect(isThreadRunActive("run-9", "done", false)).toBe(false);
+    expect(isThreadRunActive("run-9", "todo", false)).toBe(false);
+  });
+
+  it("FAILS OPEN: a provably-ended run never gates, even if the read model is wedged in_progress", () => {
+    // The ISI-8105 ticket-surface residual: RunID stamped + lane stuck
+    // in_progress, but the per-run stream proved the run ended (runEnded).
+    expect(isThreadRunActive("stale-run", "in_progress", true)).toBe(false);
+    expect(isThreadRunActive("stale-run", "in_review", true)).toBe(false);
   });
 });
 

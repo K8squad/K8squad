@@ -129,6 +129,32 @@ export function isRunningState(state: string): boolean {
   return g === "Build" || g === "Review";
 }
 
+/**
+ * ISI-8164 — the ticket composer's ISI-7905 run-active gate, made fail-open
+ * (the TicketDetail analogue of the discussion-surface fix in ISI-8105 PR#1118,
+ * lib/discussion/working.ts `hasConfirmedLiveWork`).
+ *
+ * The gate's prior rule — a non-empty RunID in an in-flight lane — keys off the
+ * WORK-ITEM READ MODEL, which can wedge: a RunID whose CRs are all terminal
+ * stays stamped on a ticket the read model never advanced out of its in-flight
+ * lane, so the composer latched disabled behind "An agent run is in progress"
+ * forever, with KillRun the only (broken) escape (the ISI-8105 ticket-surface
+ * residual). `runEnded` is the presence-confirmed disconfirmation the stale read
+ * model can't give: the ticket's per-run SSE stream observed the run's terminal
+ * `ended` milestone (see useTicketRunStream), so the run is PROVABLY not
+ * executing. When that proof exists the gate FAILS OPEN — the composer is
+ * usable and the run banner/KillRun hide — even though the read model still
+ * claims a live run. Absent the proof the gate keeps its read-model behavior, so
+ * a genuinely live run still locks exactly as before.
+ */
+export function isThreadRunActive(
+  runId: string,
+  runState: string,
+  runEnded: boolean,
+): boolean {
+  return runId !== "" && isRunningState(runState) && !runEnded;
+}
+
 /** Stable identity for a comment bubble — used to reconcile with buildActivity. */
 export function runCommentKey(
   author: string,

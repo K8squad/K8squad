@@ -58,14 +58,33 @@ function isEnded(summary: string | undefined): boolean {
   return (summary ?? "").split(":")[0].trim() === "ended";
 }
 
+/** What {@link useTicketRunStream} surfaces to the ticket view. */
+export interface TicketRunStream {
+  /** The ambient run's live `thinking` rows, arrival order ([] when inert). */
+  thinking: LiveThinkingRow[];
+  /**
+   * ISI-8164: true once the ambiently-tailed run has PROVABLY ended — its
+   * terminal `ended` milestone was observed on the stream (live or replayed
+   * from the durable hydration tail). The work-item read model can wedge in an
+   * in-flight lane with a STALE RunID (all the run's CRs terminal, the read
+   * model never caught up), which latched the ticket composer disabled behind
+   * "An agent run is in progress" with no escape (the ISI-8105 ticket-surface
+   * residual). This flag is the presence-confirmed disconfirmation the stale
+   * read model isn't: the caller fails its ISI-7905 gate OPEN on it. False
+   * whenever no ambient run is tailed — no stream, no proof.
+   */
+  runEnded: boolean;
+}
+
 /**
  * Live-tail the ticket's active holding run (see ambientRunId) off the shared
- * per-run SSE bus. Returns the live `thinking` rows in arrival order, and invokes
- * `onEnded` when the live stream materializes durable thread state so the caller
- * can re-fetch: exactly once on the run's terminal `ended` milestone, and once
- * per new `ticket_comment` frame (ISI-7274 — the settle's terminal comment
- * commits after the `ended` milestone, so the ended-keyed re-fetch alone races
- * it). Inert (returns []) whenever there is no ambient run to open.
+ * per-run SSE bus. Returns the live `thinking` rows in arrival order plus a
+ * presence-confirmed `runEnded` flag (ISI-8164), and invokes `onEnded` when the
+ * live stream materializes durable thread state so the caller can re-fetch:
+ * exactly once on the run's terminal `ended` milestone, and once per new
+ * `ticket_comment` frame (ISI-7274 — the settle's terminal comment commits after
+ * the `ended` milestone, so the ended-keyed re-fetch alone races it). Inert
+ * (thinking []) whenever there is no ambient run to open.
  *
  * @param runId         the ticket's current holding run (thread.runId; "" ⇒ none)
  * @param state         the ticket lane (drives the `isRunningState` liveness gate)
@@ -77,7 +96,7 @@ export function useTicketRunStream(
   state: string,
   dispatchRunId: string | undefined,
   onEnded: () => void,
-): LiveThinkingRow[] {
+): TicketRunStream {
   const id = ambientRunId(runId, state, dispatchRunId);
   const { events } = useRunStream(id);
 
@@ -126,7 +145,7 @@ export function useTicketRunStream(
     }
   }, [id, events]);
 
-  return useMemo(
+  const thinking = useMemo(
     () =>
       id
         ? events
@@ -142,4 +161,18 @@ export function useTicketRunStream(
         : [],
     [id, events],
   );
+
+  // ISI-8164: the presence-confirmed "this run is provably done" bit the ticket
+  // composer's ISI-7905 gate fails open on. The stream — not the work-item read
+  // model — is the authority on whether the run is executing: once an ambiently
+  // tailed run has surfaced its terminal `ended` milestone (live OR replayed
+  // from the durable hydration tail GET /api/runs/{id}/events, both landing as a
+  // LIFECYCLE row), the run has stopped regardless of a read model wedged in an
+  // in-flight lane with its stale RunID. Only meaningful while a run is actually
+  // tailed; id "" (no ambient run) ⇒ no proof ⇒ false.
+  const runEnded =
+    id !== "" &&
+    events.some((e) => e.kind === "LIFECYCLE" && isEnded(e.summary));
+
+  return { thinking, runEnded };
 }

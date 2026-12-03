@@ -182,6 +182,10 @@ function routeFetch(opts?: {
   // render branch-appropriate copy. Tests supply the exact error body to assert it.
   dispatchBody?: Record<string, unknown>;
   squad?: Array<{ id: string; name: string; role?: string }>;
+  // ISI-8164: the per-run SSE hydration tail (GET /api/runs/{id}/events). Supply
+  // rows to prove the ambiently-tailed run has ended (fail-open) without a live
+  // EventSource — the NoopEventSource stub here never emits, but hydration does.
+  runEvents?: Array<Record<string, unknown>>;
 }) {
   const threadBody = opts?.thread ?? THREAD;
   const squad = opts?.squad ?? SQUAD;
@@ -256,6 +260,11 @@ function routeFetch(opts?: {
     }
     if (u.includes("/work-items"))
       return Promise.resolve(jsonResponse(CHILDREN));
+    // ISI-8164: the per-run hydration tail — ended rows here drive runEnded.
+    if (u.includes("/api/runs/") && u.includes("/events"))
+      return Promise.resolve(
+        jsonResponse({ events: opts?.runEvents ?? [] }, 200),
+      );
     return Promise.resolve(jsonResponse([], 200));
   });
 }
@@ -670,6 +679,56 @@ describe("TicketDetail", () => {
 
     // Comment count stays at the original 2 — nothing was posted.
     expect(screen.getAllByTestId("activity-comment")).toHaveLength(2);
+  });
+
+  // ---- ISI-8164: fail-open when the work-item read model is wedged ----
+
+  it("fails the run gate OPEN when the per-run stream proves the run ended (stale in_progress read model)", async () => {
+    // The ISI-8105 ticket-surface residual: the thread is stuck in an in-flight
+    // lane with a stale RunID, but the holding run's CRs are all terminal — its
+    // `ended` milestone replays from the hydration tail. The composer must be
+    // usable (Comment ENABLED, no run-active banner) despite the wedged lane.
+    routeFetch({
+      role: "contributor",
+      thread: IN_PROGRESS_THREAD,
+      runEvents: [
+        { id: "1", type: "ended", data: {}, at: "2026-12-03T10:00:00Z" },
+      ],
+    });
+    render(<TicketDetail projectId="ns/demo" workItemId="wi-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("detail-composer")).toBeTruthy(),
+    );
+    // Once the hydration tail lands, runEnded flips and the gate opens: type a
+    // comment and the submit button is enabled (no genuine run is executing).
+    fireEvent.change(screen.getByTestId("detail-composer-input"), {
+      target: { value: "unblocked comment" },
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("detail-composer-submit") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    // The false "run in progress" banner + KillRun are gone.
+    expect(screen.queryByTestId("detail-composer-run-active")).toBeNull();
+  });
+
+  it("keeps the gate CLOSED for a live run the stream has NOT proven ended", async () => {
+    // Same wedged-looking lane, but no `ended` in the hydration tail → the run
+    // may genuinely be executing, so the composer stays locked (no false open).
+    routeFetch({ role: "contributor", thread: IN_PROGRESS_THREAD });
+    render(<TicketDetail projectId="ns/demo" workItemId="wi-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("detail-composer")).toBeTruthy(),
+    );
+    expect(
+      (screen.getByTestId("detail-composer-submit") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(screen.getByTestId("detail-composer-run-active")).toBeTruthy();
   });
 
   // ---- Composer Comment-&-assign (ISI-4567 §2.3 / ISI-4579) ----
