@@ -52,9 +52,15 @@ import {
 
 import { AgentsTeamWorkspace } from "@/components/agents/roster/AgentsTeamWorkspace";
 import type {
+  AddAgentControl,
   AgentRoleContextEntry,
   RoleWriteState,
 } from "@/components/agents/roster/RosterRail";
+import type { AddAgentWriteState } from "@/components/agents/roster/AddAgentMenu";
+import {
+  buildCreateAgentBody,
+  type NewAgentDraft,
+} from "@/lib/agents/addAgent";
 import {
   RosterError,
   RosterLoading,
@@ -69,6 +75,7 @@ import { NodeDetail } from "@/components/agents/roster/NodeDetail";
 import { DetailDrawer } from "./DetailDrawer";
 import {
   agentRolePut,
+  createCompose,
   fetchAgentDetail,
   putCompose,
   RosterEditError,
@@ -344,6 +351,53 @@ export function TeamBuilderShell({
         });
       });
   };
+
+  // ── "+ Add agent" control (ISI-8147, Phase 4) ──────────────────────────
+  /** Live create-state for the Add-agent popover: creating | error. */
+  const [addAgentWrite, setAddAgentWrite] = useState<AddAgentWriteState | null>(
+    null,
+  );
+
+  /**
+   * Create a not-yet-placed agent (Agents tab ＋): POST the minimal create body
+   * (roleRef pinned to the UNASSIGNED sentinel so the new agent lands in the
+   * Unassigned tray, ADR-0033 D3), then reload the one dataset so the Agents
+   * rail + Hierarchy re-derive together. On the next read the agent shows in the
+   * tray with its picker at "— pick —"; assigning a role attaches it.
+   */
+  const onCreateAgent = (draft: NewAgentDraft) => {
+    setAddAgentWrite({ phase: "creating" });
+    createCompose("agents", buildCreateAgentBody(draft), effectiveTeam)
+      .then(() => {
+        setAddAgentWrite(null);
+        setNonce((n) => n + 1); // one fresh read feeds Agents + Hierarchy
+      })
+      .catch((e: unknown) => {
+        setAddAgentWrite({
+          phase: "error",
+          message:
+            e instanceof RosterEditError
+              ? e.message
+              : "Create failed — nothing was written.",
+        });
+      });
+  };
+
+  /** Jump to an existing role-less agent so the user can assign its role. */
+  const onPickExistingAgent = (agentId: string) => {
+    setSelection({ kind: "agent", id: agentId });
+  };
+
+  const addAgentControl = useMemo<AddAgentControl>(
+    () => ({
+      onCreate: onCreateAgent,
+      onPickExisting: onPickExistingAgent,
+      write: addAgentWrite ?? undefined,
+    }),
+    // onCreateAgent/onPickExistingAgent close over stable setters + effectiveTeam.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [addAgentWrite, effectiveTeam],
+  );
 
   /** Reparent into the local projection — the engine re-derives the rail + tray. */
   const onSetManager = (roleId: string, managerId: string | null) => {
@@ -801,6 +855,7 @@ export function TeamBuilderShell({
             roleContext={agentRoleContext}
             onViewInTree={onViewInTree}
             orgHierarchy={orgHierarchy}
+            addAgent={addAgentControl}
             selection={selection}
             onSelect={setSelection}
           />

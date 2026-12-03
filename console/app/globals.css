@@ -5530,6 +5530,152 @@ a:hover {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+/* "+ Add agent" control (ISI-8147) — button beside the filter + its popover. */
+.roster-rail__add {
+  position: relative;
+  margin-top: 8px;
+}
+.roster-rail__add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  justify-content: center;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.roster-rail__add-btn:hover {
+  filter: brightness(1.08);
+}
+.roster-rail__add-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.add-agent-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+}
+.add-agent-menu__lead {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.add-agent-menu__section {
+  margin-bottom: 12px;
+}
+.add-agent-menu__head {
+  margin: 0 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.add-agent-menu__field {
+  display: block;
+}
+.add-agent-menu__field-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.add-agent-menu__input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  font-size: 13px;
+  color: var(--text-1);
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+.add-agent-menu__input[aria-invalid="true"] {
+  border-color: var(--status-warn, #f59e0b);
+}
+.add-agent-menu__error {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--status-warn, #f59e0b);
+}
+.add-agent-menu__actions {
+  margin-top: 8px;
+}
+.add-agent-menu__create {
+  width: 100%;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.add-agent-menu__create:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.add-agent-menu__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.add-agent-menu__pick {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--text-1);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.add-agent-menu__pick:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.add-agent-menu__pick-hint {
+  font-size: 11px;
+  color: var(--text-2);
+}
+.add-agent-menu__empty {
+  margin: 0;
+  font-size: 12px;
+}
+.add-agent-menu__footer {
+  display: flex;
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.add-agent-menu__close {
+  padding: 5px 12px;
+  font-size: 12px;
+  color: var(--text-2);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
 .roster-rail__group {
   margin-bottom: 14px;
 }

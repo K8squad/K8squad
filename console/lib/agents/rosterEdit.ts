@@ -158,7 +158,36 @@ export async function putCompose(
     },
   );
   if (res.ok) return;
-  let message = `Save failed (status ${res.status}).`;
+  await throwComposeError(res, "Save");
+}
+
+/**
+ * Create one compose object (ISI-8147): POST /api/compose/{kind} — the
+ * collection create route that proxies to the apiserver POST /api/{kind} write
+ * surface. Used by the Agents tab's "+ Add agent" control to create a
+ * not-yet-placed agent (body from buildCreateAgentBody). The act-as-team
+ * selector carries onto the write exactly as the inline PUT path does, so a
+ * fleet admin's create lands in the scoped squad. Errors parse into the same
+ * honest ladder shapes putCompose raises: 409 ⇒ conflict (name already exists),
+ * 400 project scope ⇒ scope, else rejected with the server's field message.
+ */
+export async function createCompose(
+  kind: "agents" | "roles",
+  body: Record<string, unknown>,
+  team?: string,
+): Promise<void> {
+  const res = await fetch(`/api/compose/${kind}${teamQS(team)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (res.ok) return;
+  await throwComposeError(res, "Create");
+}
+
+/** Parse a failed compose write into the honest RosterEditError ladder. */
+async function throwComposeError(res: Response, verb: string): Promise<never> {
+  let message = `${verb} failed (status ${res.status}).`;
   try {
     const j = JSON.parse(await res.text()) as {
       error?: string;
@@ -174,7 +203,9 @@ export async function putCompose(
   if (res.status === 409)
     throw new RosterEditError(
       "conflict",
-      "Changed since you opened — reload and retry.",
+      verb === "Create"
+        ? "An object with that name already exists."
+        : "Changed since you opened — reload and retry.",
       409,
     );
   if (res.status === 400 && /project scope/i.test(message)) {
