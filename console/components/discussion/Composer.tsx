@@ -68,16 +68,14 @@ export interface ComposerProps {
   parentId?: string | null;
   /**
    * Receives the exact wire body — `{ body, parentId?, audience? }`, never any
-   * author. The optional second argument (ISI-8108) lets a HELD comment replay
-   * under the same Idempotency-Key across flush retries: the key is minted
-   * when the comment is queued and reused on every attempt, so a retry racing
-   * an already-committed post collapses to that one stored message
-   * server-side (internal/discussion/handler.go postMessage replay).
+   * author. The optional second argument (ISI-8108, per the ISI-8107 spec §3)
+   * is the Idempotency-Key a HELD comment replays under: minted when the
+   * comment is queued and reused on every flush attempt, so a retry racing an
+   * already-committed post collapses to that one stored message server-side
+   * (internal/discussion/handler.go postMessage replay). The idle path passes
+   * no key (unchanged behaviour).
    */
-  onPost: (
-    body: PostMessageBody,
-    opts?: { idempotencyKey?: string },
-  ) => void | Promise<void>;
+  onPost: (body: PostMessageBody, idemKey?: string) => void | Promise<void>;
   placeholder?: string;
   /**
    * Roster agents offered as direct targets (ISI-4929). Absent/empty ⇒ no
@@ -132,12 +130,23 @@ export interface ComposerProps {
 export interface QueuedComment {
   key: string;
   body: PostMessageBody;
+  /** Enqueue time (ms) — drives the row caption's relative stamp (spec §4). */
+  queuedAt: number;
 }
 
 let queuedSeq = 0;
 function nextQueuedKey(): string {
   queuedSeq += 1;
   return `queued-${queuedSeq}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+// The row caption's relative stamp (ISI-8107 spec §4): "just now" for the
+// first minute, then minutes. Coarse on purpose — the caption's job is to set
+// the "still held, not yet posted" expectation, not to be a clock.
+function queuedSince(at: number): string {
+  const s = Math.max(0, Math.floor((Date.now() - at) / 1000));
+  if (s < 60) return "just now";
+  return Math.floor(s / 60) + "m ago";
 }
 
 const MENTION_DEBOUNCE_MS = 200;
@@ -380,7 +389,7 @@ export function Composer({
         queuedRef.current = rest;
         setQueued(rest);
         try {
-          await onPost(head.body, { idempotencyKey: head.key });
+          await onPost(head.body, head.key);
         } catch {
           queuedRef.current = [head, ...queuedRef.current];
           setQueued(queuedRef.current);
@@ -424,6 +433,7 @@ export function Composer({
       const item: QueuedComment = {
         key: nextQueuedKey(),
         body: buildPostBody(input),
+        queuedAt: Date.now(),
       };
       queuedRef.current = [...queuedRef.current, item];
       setQueued(queuedRef.current);
@@ -449,6 +459,36 @@ export function Composer({
     }
   };
 
+  // The queued-surface interrupt affordance (ISI-8107 spec §5): the SAME
+  // 2-click KillRun kill primitive, re-labelled for the interrupt intent —
+  // the kill request itself is byte-for-byte the existing one. On a 200 the
+  // held comments flush (posted for the next dispatch to re-read). While the
+  // live run's work-item id is unresolved the control renders DISABLED with
+  // a tooltip — never a dead end: Discard and the natural run-end flush both
+  // stay live regardless.
+  const interruptControl = (label: string) =>
+    interruptWorkItem ? (
+      <KillRun
+        workItem={interruptWorkItem}
+        label={label}
+        confirmLabel="Interrupt run & post?"
+        firingLabel="Interrupting…"
+        onKilled={() => {
+          void flushQueued();
+        }}
+      />
+    ) : (
+      <button
+        type="button"
+        className="ksq-composer__queued-interrupt-pending"
+        data-testid="composer-queued-interrupt-pending"
+        disabled
+        title="Interrupt available once the run is identified."
+      >
+        {label}
+      </button>
+    );
+
   return (
     <form
       className="ksq-composer"
@@ -459,6 +499,82 @@ export function Composer({
         void submit();
       }}
     >
+      {/* ISI-8108 (WS-2 of ISI-8105), built to the approved ISI-8107 spec
+          (§4): the queue list renders BETWEEN the thread and the composer
+          row, one row per comment held while a genuine run is live — a
+          QUEUED chip (the phase-chip system, pending tone), the honest
+          "will post when the run ends" caption, a one-line preview, and
+          right-aligned actions. Discard removes just this row with ZERO
+          network calls: nothing has left the browser yet, which is exactly
+          what makes it a real discard (the backend commits posts
+          unconditionally; there is no un-post). With exactly one queued
+          comment the row carries the Interrupt affordance; with several, a
+          single "Interrupt & post all" control below the list flushes them
+          in order after ONE kill (spec §5) — the messages were authored to
+          be read together. */}
+      {queued.length > 0 ? (
+        <ul
+          className="ksq-composer__queue"
+          data-testid="composer-queue"
+          aria-label="Queued comments"
+        >
+          {queued.map((item) => (
+            <li
+              key={item.key}
+              className="ksq-composer__queued"
+              data-testid="composer-queued-item"
+            >
+              <div className="ksq-composer__queued-head">
+                <span
+                  className="phase-chip"
+                  data-tone="pending"
+                  data-testid="composer-queued-chip"
+                >
+                  QUEUED
+                </span>
+                <span
+                  className="ksq-composer__queued-caption"
+                  data-testid="composer-queued-caption"
+                >
+                  will post when the run ends · {queuedSince(item.queuedAt)}
+                </span>
+              </div>
+              <div
+                className="ksq-composer__queued-preview"
+                data-testid="composer-queued-preview"
+              >
+                {item.body.body}
+              </div>
+              <div className="ksq-composer__queued-actions">
+                {queued.length === 1
+                  ? interruptControl("Interrupt & post now")
+                  : null}
+                <button
+                  type="button"
+                  className="ksq-composer__queued-discard"
+                  data-testid="composer-queued-cancel"
+                  onClick={() => {
+                    queuedRef.current = queuedRef.current.filter(
+                      (q) => q.key !== item.key,
+                    );
+                    setQueued(queuedRef.current);
+                  }}
+                >
+                  Discard
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {queued.length > 1 ? (
+        <div
+          className="ksq-composer__queued-footer"
+          data-testid="composer-queue-footer"
+        >
+          {interruptControl("Interrupt & post all")}
+        </div>
+      ) : null}
       <div className="ksq-composer__row">
         {directTargets && directTargets.length > 0 ? (
           <select
@@ -505,122 +621,38 @@ export function Composer({
             onKeyDown={onBodyKeyDown}
           />
         </MarkdownEditor>
+        {/* ISI-8107 spec §4: while a genuine run is live the button relabels
+            to Queue (with a matching aria-label) so the click's
+            hold-not-send semantics are visible — and it is never disabled
+            for the run. */}
         <button
           type="submit"
           className="ksq-composer__submit"
           data-testid="composer-submit"
           disabled={disabled}
-          aria-describedby={activeRun ? "composer-run-status" : undefined}
-          title={
-            activeRun
-              ? "An agent run is in progress — your comment will queue and post when it ends."
-              : undefined
-          }
+          aria-label={activeRun ? "Queue" : undefined}
         >
-          {sending ? "Posting…" : parentId ? "Reply" : "Post"}
+          {sending
+            ? "Posting…"
+            : activeRun
+              ? "Queue"
+              : parentId
+                ? "Reply"
+                : "Post"}
         </button>
       </div>
-      {/* ISI-7906 (WS-B, Layers 2+3), revised by ISI-8108 (WS-2 of ISI-8105):
-          while a run this room triggered is live this region explains the
-          queueing behaviour. The submit button is no longer disabled —
-          comments queue below. With nothing queued the banner itself carries
-          the interrupt affordance (the pre-ISI-8108 behaviour); once comments
-          ARE queued, each row carries its own Interrupt/Cancel controls and
-          the banner stays pure status. The interrupt always reuses the
-          work-item-scoped <KillRun> when the run's work-item id has been
-          resolved from the overview feed; until then it renders DISABLED with
-          a tooltip rather than hiding — never a "no way to stop it" dead end
-          (plan §7). */}
+      {/* ISI-8108 (WS-2 of ISI-8105, per the ISI-8107 spec §4) — the helper
+          line that replaces the retired run-status banner (spec §2): honest
+          about the hold, and it points at both exits — interrupt to post
+          now, or the natural run-end flush. */}
       {activeRun ? (
-        <div
-          id="composer-run-status"
-          className="ksq-composer__run-status"
-          data-testid="composer-run-status"
-          role="status"
+        <p
+          className="ksq-composer__queue-helper"
+          data-testid="composer-queue-helper"
         >
-          <span className="ksq-composer__run-msg">
-            An agent run is in progress — new comments queue and post when it
-            ends.
-          </span>
-          {queued.length === 0 ? (
-            interruptWorkItem ? (
-              <KillRun workItem={interruptWorkItem} />
-            ) : (
-              <button
-                type="button"
-                className="ksq-composer__interrupt-pending"
-                data-testid="composer-interrupt-pending"
-                disabled
-                title="Interrupt will be available once the live run is identified."
-              >
-                Interrupt
-              </button>
-            )
-          ) : null}
-        </div>
-      ) : null}
-      {/* ISI-8108 (WS-2 of ISI-8105) — the queued-comment state that replaces
-          the old hard-disable: every comment held while a run is live renders
-          here with per-message controls. Cancel DISCARDS it (nothing has left
-          the browser yet). Interrupt reuses the same work-item-scoped
-          <KillRun> kill primitive the banner offers — armed per row, labelled
-          Interrupt — and flushes the whole queue once the kill POST is
-          accepted, so the comment is delivered for the next run to re-read.
-          While the live run's work-item id is unresolved the row's interrupt
-          renders DISABLED with a tooltip rather than hiding. */}
-      {queued.length > 0 ? (
-        <ul
-          className="ksq-composer__queue"
-          data-testid="composer-queue"
-          aria-label="Queued comments"
-        >
-          {queued.map((item) => (
-            <li
-              key={item.key}
-              className="ksq-composer__queued-item"
-              data-testid="composer-queued-item"
-            >
-              <span
-                className="ksq-composer__queued-preview"
-                data-testid="composer-queued-preview"
-              >
-                {item.body.body}
-              </span>
-              {interruptWorkItem ? (
-                <KillRun
-                  workItem={interruptWorkItem}
-                  label="Interrupt"
-                  onKilled={() => {
-                    void flushQueued();
-                  }}
-                />
-              ) : (
-                <button
-                  type="button"
-                  className="ksq-composer__interrupt-pending"
-                  data-testid="composer-queued-interrupt-pending"
-                  disabled
-                  title="Interrupt will be available once the live run is identified."
-                >
-                  Interrupt
-                </button>
-              )}
-              <button
-                type="button"
-                className="ksq-composer__queued-cancel"
-                data-testid="composer-queued-cancel"
-                onClick={() => {
-                  queuedRef.current = queuedRef.current.filter(
-                    (q) => q.key !== item.key,
-                  );
-                  setQueued(queuedRef.current);
-                }}
-              >
-                Cancel
-              </button>
-            </li>
-          ))}
-        </ul>
+          Agent running — new messages are queued. Post now by interrupting, or
+          they send when the run ends.
+        </p>
       ) : null}
       {composeMode === "write" && commandOpen ? (
         <SlashCommandMenu

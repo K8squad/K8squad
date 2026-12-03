@@ -20,12 +20,18 @@ export function KillRun({
   workItem,
   phase,
   label,
+  confirmLabel,
+  firingLabel,
   onKilled,
 }: {
   workItem: string;
   phase?: string;
   /** Arm-button copy override (e.g. the composer's queued-row "Interrupt"). */
   label?: string;
+  /** Armed-state confirm-button copy override (default "Confirm kill"). */
+  confirmLabel?: string;
+  /** In-flight confirm-button copy override (default "Killing…"). */
+  firingLabel?: string;
   /** Called once a kill POST is accepted (HTTP 200) — the composer's queued
       rows use it to flush the held comments after an interrupt. */
   onKilled?: () => void;
@@ -92,7 +98,9 @@ export function KillRun({
             disabled={state === "killing"}
             onClick={fire}
           >
-            {state === "killing" ? "Killing…" : "Confirm kill"}
+            {state === "killing"
+              ? (firingLabel ?? "Killing…")
+              : (confirmLabel ?? "Confirm kill")}
           </button>
           <button
             data-testid="kill-abort"
