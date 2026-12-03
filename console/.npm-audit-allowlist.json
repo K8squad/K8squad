@@ -8,10 +8,5 @@
     "(upstream fixed / chain dropped) emits a ::warning:: so the stale entry gets removed — same discipline as trivy.",
     "An unfixable finding still needs an entry; a fix landing upstream turns a muted HIGH into a gating one, so track it here."
   ],
-  "advisories": {
-    "GHSA-fc5q-39xc-vjpf": {
-      "expires": "2026-12-15",
-      "justification": "picomatch ReDoS via single-branch repeated extglobs; NO upstream fix (advisory range is '*' — every published picomatch, incl. latest 4.0.7, is flagged; npm's only 'fix' is a bogus vitest downgrade). Dev-only: reaches solely via test/lint tooling (vite/vitest -> picomatch and eslint-config-next -> fast-glob/micromatch -> picomatch + @typescript-eslint/eslint-import-resolver-typescript -> tinyglobby/fdir -> picomatch), never in the shipped console runtime. Remove when picomatch publishes a patched release and the audit range narrows off '*'."
-    }
-  }
+  "advisories": {}
 }
