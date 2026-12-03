@@ -32,6 +32,11 @@ spec:
         - --metrics-bind-address=:8080
         - --health-probe-bind-address=:8081
         - --leader-elect={{ .Values.controlPlane.operator.leaderElect | default true }}
+        {{- with .Values.controlPlane.operator.leaderElection }}
+        - --leader-elect-lease-seconds={{ .leaseSeconds | default 45 }}
+        - --leader-elect-renew-seconds={{ .renewSeconds | default 30 }}
+        - --leader-elect-retry-seconds={{ .retrySeconds | default 5 }}
+        {{- end }}
         ports:
         - name: metrics
           containerPort: 8080

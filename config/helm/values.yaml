@@ -152,6 +152,15 @@ controlPlane:
   operator:
     replicas: 1
     leaderElect: true
+    # ISI-8119: leader-election timing as values (matches in-binary defaults
+    # from ISI-8035). renewSeconds = tolerated kube-apiserver outage window
+    # before leadership lapses; keep lease > renew + 2*retry (validated at
+    # operator startup). Widen per cluster (e.g. 90/60/10 on k8squad-test)
+    # where the control-plane endpoint has outage episodes.
+    leaderElection:
+      leaseSeconds: 45
+      renewSeconds: 30
+      retrySeconds: 5
     resources: {}
     extraEnv: []
 
