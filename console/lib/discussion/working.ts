@@ -80,13 +80,6 @@ const NON_DISPATCHABLE: ReadonlySet<string> = new Set(["paused", "blocked"]);
 // server would actually dispatch for a mention post.
 const MAX_DISPATCH_PER_MESSAGE = 5;
 
-// A whole-room broadcast — a HUMAN party post with NO @-mention (ISI-5265) —
-// rides the larger squad-sized cap maxBroadcastDispatchPerMessage=25
-// (dispatch.go). We mirror that so a human "ask the room" post shows a working
-// row per dispatchable agent (bounded at 25), not zero rows as the stale
-// pre-ISI-5265 model did.
-const MAX_BROADCAST_PER_MESSAGE = 25;
-
 function isDispatchable(agent: DispatchRosterAgent): boolean {
   const s = (agent.status ?? "").toLowerCase();
   return !NON_DISPATCHABLE.has(s);
@@ -102,10 +95,9 @@ function escapeRegExp(s: string): string {
 export interface DispatchOptions {
   /**
    * True ⇒ the triggering post was authored by an agent (provenance
-   * `authorAgentId` present). Governs the bare-party path ONLY: a human
-   * bare-party post broadcasts to the room (ISI-5265), an agent bare-party post
-   * dispatches nobody (loop-safety). Defaults to false — the seed path only ever
-   * fires on the human's own composer post.
+   * `authorAgentId` present). No longer load-bearing since ISI-8106 — bare
+   * party posts seed nobody for EITHER author kind — but kept for API
+   * stability. Defaults to false.
    */
   authoredByAgent?: boolean;
 }
@@ -130,16 +122,16 @@ function mentionedTargets(
 
 /**
  * Resolve the set of agent NAMES a post dispatches, the same way the backend
- * does (dispatch.go). Four routing modes, mirrored exactly:
+ * does (dispatch.go). Routing modes:
  *   - `direct:{agentId}` — ONLY that target, body @-mentions ignored;
  *   - party WITH @-mentions — each @-mentioned dispatchable agent, capped at
  *     maxMentionDispatchPerMessage=5;
- *   - party, NO @-mention, HUMAN author — a whole-room BROADCAST to every
- *     dispatchable roster agent, capped at maxBroadcastDispatchPerMessage=25
- *     (ISI-5265: "party" = talk to the whole room; a human at hop 0 is the one
- *     turn allowed to wake the squad);
- *   - party, NO @-mention, AGENT author — nobody (loop-safety: broadcast is a
- *     hop-0 human privilege; an agent bare-party post would N²-loop the squad).
+ *   - party, NO @-mention — nobody (ISI-8106, WS-1 of ISI-8105: the console no
+ *     longer mirrors the server's bare-party broadcast; an optimistic
+ *     whole-roster watch storm made ANY plain comment fake a live run. The
+ *     server MAY still broadcast a human bare-party post (ISI-5265/ISI-7770) —
+ *     that genuinely-live run surfaces through the presence-confirmed composer
+ *     lock, never optimistic seeds).
  * Paused/blocked agents are skipped and each fan-out is capped, mirroring the
  * server guardrails. Matching is case-insensitive and de-duped, order preserved.
  *
@@ -178,17 +170,20 @@ export function dispatchTargets(
     return mentioned.slice(0, MAX_DISPATCH_PER_MESSAGE);
   }
 
-  // Party post with NO @-mention. ISI-5265: a HUMAN bare-party post broadcasts
-  // to the whole dispatchable roster (bounded at the broadcast cap); an AGENT
-  // bare-party post dispatches nobody (loop-safety). This is the exact bug the
-  // stale pre-ISI-5265 model got wrong — it returned [] for both.
+  // Party post with NO @-mention seeds NOBODY (ISI-8106, WS-1 of ISI-8105).
+  // The pre-fix model broadcast a working watch to the whole dispatchable
+  // roster here, so ANY plain comment optimistically faked a live run — and a
+  // bare post has no agent to correlate a reply against, so those watches
+  // could only age out, latching the composer's "run in progress" lock for
+  // the full WORKING_TIMEOUT_MS (the ISI-8105 repro). The server may still
+  // broadcast-dispatch a HUMAN bare-party post (ISI-5265/ISI-7770 — a
+  // server-side decision the console cannot confirm at post time); when it
+  // does, the genuinely-live run surfaces the honest way — the
+  // presence-confirmed composer lock (hasConfirmedLiveWork), the roster's
+  // live rows, in-thread thinking frames, and the run-ended refetch — never
+  // an optimistic watch storm.
   if (opts?.authoredByAgent) return [];
-  const out: string[] = [];
-  for (const agent of roster) {
-    if (out.length >= MAX_BROADCAST_PER_MESSAGE) break;
-    if (isDispatchable(agent)) out.push(agent.name);
-  }
-  return out;
+  return [];
 }
 
 /** The stable per-(message, agent) render key. */
@@ -392,6 +387,37 @@ export function groupByMessage(
 /** True when any watch is still active — the room-level "something is working" bit. */
 export function hasActiveWork(watches: readonly DispatchWatch[]): boolean {
   return watches.some((w) => w.phase === "working");
+}
+
+/**
+ * ISI-8106 (WS-1 of ISI-8105): the composer busy-bit — a watch counts only
+ * while its agent is CONFIRMED live by the per-agent presence feed
+ * (`liveRuns`, the same name-keyed map applyLivePresence/watchStillLive
+ * read). The optimistic seed alone must NOT latch the lock: a plain comment
+ * seeds watches the console cannot confirm were ever dispatched, and the
+ * name-keyed reply correlation can miss, so the pre-fix hasActiveWork(working)
+ * lock latched "an agent run is in progress" for the full WORKING_TIMEOUT_MS
+ * — longer while name-keyed presence happened to hold. FAIL OPEN: an absent
+ * feed, an idle agent, or an unconfirmed watch all read as "not locked" — the
+ * composer stays usable, and the banner shows only while a run genuinely
+ * executes.
+ */
+export function hasConfirmedLiveWork(
+  watches: readonly DispatchWatch[],
+  byName: Readonly<LivePresenceMap> | null | undefined,
+): boolean {
+  if (!byName) return false;
+  // Harden the agent-name join (ISI-8106, (c)): the feed is keyed by roster
+  // name and the watch by the mention-resolved roster name — normalize BOTH
+  // sides to lowercase so a display-case drift ("John" vs "john") can never
+  // wedge the lock in either direction.
+  const norm = new Map<string, { state: "queued" | "running" } | undefined>();
+  for (const k of Object.keys(byName)) norm.set(k.toLowerCase(), byName[k]);
+  return watches.some((w) => {
+    if (w.phase !== "working") return false;
+    const p = norm.get(w.agentName.toLowerCase());
+    return p?.state === "queued" || p?.state === "running";
+  });
 }
 
 /**

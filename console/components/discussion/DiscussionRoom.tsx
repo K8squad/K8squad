@@ -44,6 +44,7 @@ import {
   expireStale,
   groupByMessage,
   hasActiveWork,
+  hasConfirmedLiveWork,
   resolveActiveRunWorkItem,
   seedWatches,
   type DispatchWatch,
@@ -558,12 +559,21 @@ export function DiscussionRoom({
   const threads = useMemo(() => nestMessages(messages), [messages]);
   const workingByMessageId = useMemo(() => groupByMessage(working), [working]);
   // ISI-7906 (WS-B of ISI-7893): the composer lock + interrupt inputs. `activeRun`
-  // is the room-level "an agent turn is live" bit the composer disables on;
-  // `interruptWorkItem` is that run's work-item id, resolved from the overview
-  // presence feed (`liveRuns`, keyed by agent name) joined to the active working
-  // watch — the minted run id never reaches the console. Undefined while a run
-  // is live but not yet identified ⇒ the composer shows the interrupt disabled.
-  const activeRun = useMemo(() => hasActiveWork(working), [working]);
+  // is the room-level "an agent turn is live" bit the composer disables on —
+  // PRESENCE-CONFIRMED since ISI-8106 (WS-1 of ISI-8105): a working watch
+  // locks the composer only while the overview presence feed (`liveRuns`,
+  // keyed by agent name) shows that agent genuinely queued/running. The
+  // optimistic seed alone no longer latches the lock (a plain comment used to
+  // fake a 5-minute "run in progress" banner); unconfirmable liveness fails
+  // OPEN — the composer stays usable. `interruptWorkItem` is that run's
+  // work-item id, resolved from the same presence feed joined to the active
+  // working watch — the minted run id never reaches the console. Undefined
+  // while a run is live but not yet identified ⇒ the composer shows the
+  // interrupt disabled.
+  const activeRun = useMemo(
+    () => hasConfirmedLiveWork(working, liveRuns),
+    [working, liveRuns],
+  );
   const interruptWorkItem = useMemo(
     () => resolveActiveRunWorkItem(working, liveRuns),
     [working, liveRuns],
@@ -662,10 +672,11 @@ export function DiscussionRoom({
       );
       // ISI-5174: seed the "an agent is working…" affordance for each agent this
       // post dispatches — resolved server-side the same way (dispatch.go). The
-      // wire audience token (party vs direct:{id}) and authorship decide the
-      // fan-out, matching the backend: a human bare-party post broadcasts to the
-      // whole room (ISI-5265), a direct/@-mention post targets its agents, and a
-      // post that dispatches nobody seeds nothing.
+      // wire audience token (party vs direct:{id}) decides the fan-out: a
+      // direct/@-mention post targets its agents; a bare-party post seeds
+      // NOTHING (ISI-8106 — a plain comment must not fake a run; the server's
+      // own bare-party broadcast, when it happens, surfaces through the
+      // presence-confirmed lock and the live frames, not optimistic watches).
       const agentNames = dispatchTargets(
         body.body,
         audienceWire(body.audience),

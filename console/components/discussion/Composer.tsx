@@ -86,7 +86,10 @@ export interface ComposerProps {
   /**
    * ISI-7906 (WS-B of ISI-7893, Layer 1b + 2): room-level "an agent run
    * triggered here is live" bit, derived by DiscussionRoom from
-   * `hasActiveWork(working)` (lib/discussion/working.ts). True ⇒ the submit
+   * `hasConfirmedLiveWork(working, liveRuns)` (lib/discussion/working.ts) —
+   * PRESENCE-CONFIRMED since ISI-8106 (WS-1 of ISI-8105): only a watch whose
+   * agent the overview feed shows genuinely queued/running locks the composer.
+   * True ⇒ the submit
    * button stays disabled with run-aware copy and the interrupt affordance
    * shows — the discussion surface does NOT dedupe human double-clicks server
    * side (each click mints a NEW message id, so dispatch idempotency on
@@ -124,9 +127,11 @@ export function Composer({
   // `await onPost`, cleared in `finally` — disables the submit button for the
   // duration of the post round-trip so a rapid multi-click fires exactly ONE
   // message/dispatch (the pre-fix gate at `disabled` was blank-input only, and
-  // `submit()` set no flag). The handoff to `activeRun` is seamless: `onPost`
-  // (DiscussionRoom#post) awaits the write THEN seeds the working watch, so by
-  // the time `sending` clears a dispatched run already holds the button down.
+  // `submit()` set no flag). ISI-8106 (WS-1 of ISI-8105): the handoff to
+  // `activeRun` is no longer optimistic — `onPost` (DiscussionRoom#post) seeds
+  // the working watch, but the lock only engages once the presence feed
+  // CONFIRMS the dispatched agent is genuinely queued/running; until then the
+  // button fails open (enabled) rather than latching a fake "run in progress".
   const [sending, setSending] = useState(false);
   const [audience, setAudience] = useState<Audience>({ kind: "party" });
   const [suggestions, setSuggestions] = useState<MentionSuggestion[]>([]);
