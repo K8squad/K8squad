@@ -62,7 +62,20 @@ func (k *ProdRunKiller) Kill(ctx context.Context, workItemID, initiatedBy string
 		case coord.CancelAccepted:
 			return "Canceling", nil
 		case coord.CancelTerminal:
-			return cs.Step, nil // already terminal — report, never resurrect (AC5)
+			// ISI-8155: a terminal claim has nothing to cancel (AC5 — never
+			// resurrect), but the board lane may still be wedged: settle
+			// deliberately leaves a succeeded ticket in_progress awaiting the
+			// human's move, so the kill verb used to answer 200 "kill issued"
+			// while the read model never moved — unrecoverable from the
+			// console. Reconcile instead: settle the lane onto the kill's
+			// terminal lane (cancelled) through the same guarded move the
+			// engine terminal paths use, so the console's own remediation
+			// verb actually clears the wedge. A ticket already moved by a
+			// human is respected (the UPDATE only matches in_progress).
+			if _, rerr := k.store.ReconcileTerminalLane(ctx, workItemID, "ksquad-apiserver", cs.Step); rerr != nil {
+				return cs.Step, rerr
+			}
+			return cs.Step, nil // terminal — reported, reconciled, never resurrected (AC5)
 		case coord.CancelConflict:
 			continue // fence moved: re-read and retry
 		}

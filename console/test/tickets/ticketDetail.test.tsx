@@ -182,9 +182,18 @@ function routeFetch(opts?: {
   // render branch-appropriate copy. Tests supply the exact error body to assert it.
   dispatchBody?: Record<string, unknown>;
   squad?: Array<{ id: string; name: string; role?: string }>;
+  // ISI-8155: the /api/runs discovery feed the composer's presence-confirmed
+  // run lock polls. Default = [] (today's fallthrough shape, discovery no-op);
+  // the run-lock tests pass a LIVE row for the THREAD's holding run so the
+  // lock is CONFIRMED, and the wedge tests pass terminal rows (or a
+  // runsStatus) to drive the fail-open release.
+  runs?: Array<{ id?: string; phase?: string; workItemRef?: string }>;
+  runsStatus?: number;
 }) {
   const threadBody = opts?.thread ?? THREAD;
   const squad = opts?.squad ?? SQUAD;
+  const runs = opts?.runs ?? [];
+  const runsStatus = opts?.runsStatus ?? 200;
   const baseComments = Array.isArray(threadBody.Comments)
     ? threadBody.Comments
     : [];
@@ -253,6 +262,16 @@ function routeFetch(opts?: {
           requestedAgent ? { ...body, RequestedAgent: requestedAgent } : body,
         ),
       );
+    }
+    if (u.includes("/api/runs")) {
+      // ISI-8155: a non-200 feed exercises the fail-open path (the read
+      // model alone must never latch the run lock).
+      if (runsStatus !== 200) {
+        return Promise.resolve(
+          jsonResponse({ error: "feed down" }, runsStatus),
+        );
+      }
+      return Promise.resolve(jsonResponse(runs));
     }
     if (u.includes("/work-items"))
       return Promise.resolve(jsonResponse(CHILDREN));
@@ -637,12 +656,21 @@ describe("TicketDetail", () => {
   // ---- ISI-7905: run-active composer lock ----
 
   it("disables the submit button and shows run-active message when a run is live", async () => {
-    // Default THREAD has State=in_review + RunID=run-9 → threadRunActive=true.
-    routeFetch({ role: "contributor" });
+    // Default THREAD has State=in_review + RunID=run-9, and the runs feed
+    // CONFIRMS run-9 live (ISI-8155 presence) → threadRunActive=true.
+    routeFetch({
+      role: "contributor",
+      runs: [{ id: "run-9", phase: "Running", workItemRef: "wi-1" }],
+    });
     render(<TicketDetail projectId="ns/demo" workItemId="wi-1" />);
 
     await waitFor(() =>
       expect(screen.getByTestId("detail-composer")).toBeTruthy(),
+    );
+    // Presence-confirmed: the lock engages once the /api/runs poll resolves —
+    // never from the read model alone (ISI-8155).
+    await waitFor(() =>
+      expect(screen.getByTestId("detail-composer-run-active")).toBeTruthy(),
     );
     // Submit button is disabled while the run is live.
     expect(
@@ -656,11 +684,19 @@ describe("TicketDetail", () => {
   });
 
   it("clicking submit while a run is active does not post a comment", async () => {
-    routeFetch({ role: "contributor" });
+    routeFetch({
+      role: "contributor",
+      runs: [{ id: "run-9", phase: "Running", workItemRef: "wi-1" }],
+    });
     render(<TicketDetail projectId="ns/demo" workItemId="wi-1" />);
 
     await waitFor(() =>
       expect(screen.getByTestId("detail-composer")).toBeTruthy(),
+    );
+    // Wait for the presence-confirmed lock to engage (ISI-8155) — the sneaky
+    // click must land while the run is CONFIRMED live.
+    await waitFor(() =>
+      expect(screen.getByTestId("detail-composer-run-active")).toBeTruthy(),
     );
     fireEvent.change(screen.getByTestId("detail-composer-input"), {
       target: { value: "sneaky comment" },
@@ -670,6 +706,60 @@ describe("TicketDetail", () => {
 
     // Comment count stays at the original 2 — nothing was posted.
     expect(screen.getAllByTestId("activity-comment")).toHaveLength(2);
+  });
+
+  // ---- ISI-8155: wedged read model fails open (ticket-surface #1118 parity) ----
+
+  it("a terminal linked run does not lock the composer (wedged read model)", async () => {
+    // The exact board-reported wedge: lane in_progress + a linked RunID whose
+    // run is TERMINAL in the runs feed (settle deliberately leaves a
+    // succeeded ticket in_progress awaiting the human's move). The read model
+    // alone must not latch the lock — presence confirms, else it fails open.
+    routeFetch({
+      role: "contributor",
+      thread: { ...THREAD, State: "in_progress", RunID: "run-9" },
+      runs: [{ id: "run-9", phase: "Succeeded", workItemRef: "wi-1" }],
+    });
+    render(<TicketDetail projectId="ns/demo" workItemId="wi-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("detail-composer")).toBeTruthy(),
+    );
+    fireEvent.change(screen.getByTestId("detail-composer-input"), {
+      target: { value: "wedge cleared" },
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("detail-composer-submit") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    // Nothing is live: no run-active notice, no KillRun arm.
+    expect(screen.queryByTestId("detail-composer-run-active")).toBeNull();
+    expect(screen.queryByTestId("kill-arm")).toBeNull();
+  });
+
+  it("an unreachable runs feed fails open — the read model alone never locks", async () => {
+    routeFetch({
+      role: "contributor",
+      thread: { ...THREAD, State: "in_progress", RunID: "run-9" },
+      runsStatus: 503,
+    });
+    render(<TicketDetail projectId="ns/demo" workItemId="wi-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("detail-composer")).toBeTruthy(),
+    );
+    fireEvent.change(screen.getByTestId("detail-composer-input"), {
+      target: { value: "feed down" },
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("detail-composer-submit") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    expect(screen.queryByTestId("detail-composer-run-active")).toBeNull();
   });
 
   // ---- Composer Comment-&-assign (ISI-4567 §2.3 / ISI-4579) ----
