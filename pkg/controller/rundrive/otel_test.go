@@ -89,10 +89,13 @@ func TestReconcileProducesOneRunSpan(t *testing.T) {
 	}
 }
 
-// TestReconcileSpanJoinsInboundTrace proves W3C trace-context propagation
-// (AC3): a traceparent stamped on the Run's annotations makes the Run span a
-// child of that inbound distributed trace rather than a fresh root.
-func TestReconcileSpanJoinsInboundTrace(t *testing.T) {
+// TestReconcileSpanRootsDespiteInboundTraceparent is the ISI-8096 contract:
+// a traceparent stamped on the Run's annotations no longer makes the Run
+// span a child of that inbound distributed trace. The join shared one
+// request's trace_id across every run it minted — the correlation noise
+// ISI-8096 removes. The span roots a fresh trace and stays filterable by
+// its ksquad.run.id attribute.
+func TestReconcileSpanRootsDespiteInboundTraceparent(t *testing.T) {
 	exp := installTestTracer(t)
 
 	const parentTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -113,11 +116,11 @@ func TestReconcileSpanJoinsInboundTrace(t *testing.T) {
 	if len(spans) != 1 {
 		t.Fatalf("want one span, got %d", len(spans))
 	}
-	if got := spans[0].SpanContext.TraceID().String(); got != parentTrace {
-		t.Errorf("run span trace id = %q, want it to join inbound %q", got, parentTrace)
+	if got := spans[0].SpanContext.TraceID().String(); got == parentTrace {
+		t.Errorf("run span trace id = %q must NOT join inbound %q (ISI-8096: no shared trace across runs)", got, parentTrace)
 	}
-	if !spans[0].Parent.IsValid() {
-		t.Error("run span should have a valid remote parent from the inbound traceparent")
+	if spans[0].Parent.IsValid() {
+		t.Error("run span must root its own trace, not parent to the inbound traceparent (ISI-8096)")
 	}
 }
 
