@@ -230,6 +230,44 @@ export function teamSkillSummary(
     .sort((a, b) => a.skill.localeCompare(b.skill));
 }
 
+// ── Optimistic re-parent (ISI-8145) ─────────────────────────────────────────
+
+/**
+ * reassignAgentRole returns a copy of the roster with one agent's role changed —
+ * the pure "update the assignment" step the Agents-tab role picker applies
+ * OPTIMISTICALLY (ISI-8145, ISI-8085 R2) so the rail re-nests the agent under
+ * its new role the instant the dropdown changes, before the ISI-8083 compose
+ * merge-PUT round-trips. The rail's orgHierarchy (lib/team-builder/orgRail)
+ * re-derives from the roster's agent rows, so changing an agent's `role` here
+ * is the whole re-parent — the engine does the nesting.
+ *
+ * The agent is addressed by its stable UID; `role` undefined clears it (the
+ * rollback path restores the prior value, which may have been unset). Only the
+ * owning team and the one changed agent row are reallocated — every other node
+ * keeps its reference — and a no-op (agent absent, or the role already set)
+ * returns the SAME roster reference so a React setState short-circuits the
+ * re-render. Pure — no I/O.
+ */
+export function reassignAgentRole(
+  roster: Roster,
+  agentId: string,
+  role: string | undefined,
+): Roster {
+  let changed = false;
+  const teams = roster.teams.map((team) => {
+    let teamChanged = false;
+    const agents = team.agents.map((a) => {
+      if (a.id !== agentId || a.role === role) return a;
+      teamChanged = true;
+      return { ...a, role };
+    });
+    if (!teamChanged) return team;
+    changed = true;
+    return { ...team, agents };
+  });
+  return changed ? { ...roster, teams } : roster;
+}
+
 // ── Selection ────────────────────────────────────────────────────────────────
 
 /**

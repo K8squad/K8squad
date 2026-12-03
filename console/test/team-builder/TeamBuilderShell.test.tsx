@@ -9,7 +9,10 @@ const { loadRoster, loadScopeOptions, fetchAgentDetail, putCompose } =
     putCompose: vi.fn(),
   }));
 
-vi.mock("@/lib/agents/roster", () => ({ loadRoster }));
+vi.mock("@/lib/agents/roster", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("@/lib/agents/roster")>();
+  return { ...orig, loadRoster };
+});
 
 vi.mock("@/lib/team-builder/scope", async (importOriginal) => {
   const orig =
@@ -46,6 +49,7 @@ vi.mock("@/components/agents/roster/AgentsTeamWorkspace", () => ({
         .map((a) => (
           <span key={a.id} data-testid={"ws-agent-" + a.id}>
             {a.name}
+            <span data-testid={"ws-agent-role-" + a.id}>{a.role ?? ""}</span>
           </span>
         ))}
       {onSetAgentRole && roster && (
@@ -277,6 +281,62 @@ describe("TeamBuilderShell", () => {
     await waitFor(() => {
       expect(loadRoster).toHaveBeenCalledTimes(1); // no reload on failure
     });
+  });
+
+  it("re-parents the agent optimistically before the write resolves (ISI-8145)", async () => {
+    // Hold the compose PUT pending so only the optimistic update can move the row.
+    let resolvePut: (() => void) | null = null;
+    putCompose.mockReturnValueOnce(
+      new Promise<void>((res) => {
+        resolvePut = () => res(undefined);
+      }),
+    );
+    render(<TeamBuilderShell />);
+    fireEvent.click(screen.getByRole("tab", { name: "Agents" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("ws-rebind")).toBeDefined();
+    });
+    // Before: alphadog holds Backend Dev.
+    expect(screen.getByTestId("ws-agent-role-a1").textContent).toBe(
+      "Backend Dev",
+    );
+
+    fireEvent.click(screen.getByTestId("ws-rebind"));
+
+    // Optimistic: the roster the Agents tab renders already shows CEO, though
+    // the PUT is still pending and NO reload has happened yet.
+    await waitFor(() => {
+      expect(screen.getByTestId("ws-agent-role-a1").textContent).toBe("CEO");
+    });
+    expect(loadRoster).toHaveBeenCalledTimes(1); // not yet reconciled
+    resolvePut!();
+    // After the write lands, the one dataset re-reads to reconcile.
+    await waitFor(() => {
+      expect(loadRoster).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("rolls the optimistic re-parent back when the write is rejected (ISI-8145)", async () => {
+    putCompose.mockRejectedValueOnce(new Error("admission rejected"));
+    render(<TeamBuilderShell />);
+    fireEvent.click(screen.getByRole("tab", { name: "Agents" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("ws-rebind")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("ws-rebind"));
+
+    // The optimistic CEO is rolled back to Backend Dev on rejection — nothing
+    // is left showing as written that was not.
+    await waitFor(() => {
+      expect(putCompose).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("ws-agent-role-a1").textContent).toBe(
+        "Backend Dev",
+      );
+    });
+    expect(loadRoster).toHaveBeenCalledTimes(1); // no reconcile reload on failure
   });
 
   it("navigates the tablist with arrow keys", () => {

@@ -61,6 +61,7 @@ import {
 } from "@/components/agents/roster/StateViews";
 import {
   loadRoster,
+  reassignAgentRole,
   type Roster,
   type RosterAgent,
   type RosterSelection,
@@ -309,14 +310,23 @@ export function TeamBuilderShell({
   const [roleWrite, setRoleWrite] = useState<RoleWriteState | null>(null);
 
   /**
-   * Rebind an agent to a role (Agent.spec.roleRef): hydrate the full
-   * authoring spec (the required round-trip base), send ONLY the new
-   * roleRef through the field-scoped compose merge-PUT (ISI-5359), then
-   * reload the one dataset. GuardAgentRole (ADR-0033 D3) validates
-   * server-side.
+   * Rebind an agent to a role (Agent.spec.roleRef): OPTIMISTICALLY re-parent
+   * the agent in the local roster first (ISI-8145, ISI-8085 R2) so the rail
+   * re-nests it under the new role immediately — the orgHierarchy re-derives
+   * from the roster, so the dropdown change moves the row live, with no full
+   * reload. Then hydrate the full authoring spec (the required round-trip
+   * base), send ONLY the new roleRef through the field-scoped compose
+   * merge-PUT (ISI-5359), and on success reload the one dataset to reconcile
+   * (the roster re-read is authoritative post-ISI-8085). A rejection rolls the
+   * optimistic re-parent back so nothing is shown as written that was not.
+   * GuardAgentRole (ADR-0033 D3) validates server-side.
    */
   const onSetAgentRole = (agent: RosterAgent, roleName: string) => {
     if (!roleName) return; // the "— pick —" placeholder never commits
+    if (agent.role === roleName) return; // already in that role — no-op
+    const prevRole = agent.role;
+    // Optimistic re-parent: the rail's orgHierarchy re-derives from the roster.
+    setRosterState((r) => (r ? reassignAgentRole(r, agent.id, roleName) : r));
     setRoleWrite({ agentId: agent.id, phase: "saving" });
     const controller = new AbortController();
     fetchAgentDetail(agent.name, controller.signal, effectiveTeam)
@@ -330,10 +340,14 @@ export function TeamBuilderShell({
       )
       .then(() => {
         setRoleWrite(null);
-        setNonce((n) => n + 1); // one fresh read feeds Agents + Hierarchy
+        setNonce((n) => n + 1); // one fresh read reconciles Agents + Hierarchy
       })
       .catch((e: unknown) => {
         if (controller.signal.aborted) return;
+        // Roll the optimistic re-parent back — nothing was written.
+        setRosterState((r) =>
+          r ? reassignAgentRole(r, agent.id, prevRole) : r,
+        );
         setRoleWrite({
           agentId: agent.id,
           phase: "error",
