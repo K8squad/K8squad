@@ -990,6 +990,13 @@ a:hover {
   background: color-mix(in srgb, var(--status-idle) 18%, transparent);
   color: var(--status-idle);
 }
+/* pending — a UI hold state (ISI-8108 queued comments, per the ISI-8107
+   spec §4), not an SSE run phase: amber, deliberately NOT red — red stays
+   reserved for the destructive kill affordance. */
+.phase-chip[data-tone="pending"] {
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  color: #f59e0b;
+}
 
 /* ---- Agents surface: org diagram (8.10) + agent detail (8.11) ---- */
 

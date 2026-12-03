@@ -320,35 +320,219 @@ describe("<Composer> — sending lock (ISI-7906 Layer 1)", () => {
 });
 
 describe("<Composer> — active-run gate + interrupt (ISI-7906 Layers 2+3)", () => {
-  it("activeRun disables the submit button with run-aware copy", () => {
+  it("activeRun keeps submit ENABLED and relabels it to Queue (ISI-8108, spec §4)", () => {
     render(<Composer onPost={vi.fn()} activeRun />);
     fireEvent.change(screen.getByTestId("composer-body"), {
-      target: { value: "cannot send now" },
+      target: { value: "still typing during the run" },
     });
-    expect(screen.getByTestId("composer-submit")).toBeDisabled();
-    const status = screen.getByTestId("composer-run-status");
-    expect(status.textContent).toMatch(/An agent run is in progress/i);
+    const btn = screen.getByTestId("composer-submit");
+    expect(btn).not.toBeDisabled();
+    expect(btn.textContent).toBe("Queue");
+    expect(screen.getByTestId("composer-queue-helper").textContent).toMatch(
+      /Agent running — new messages are queued/i,
+    );
   });
 
-  it("renders the reusable KillRun interrupt when a work-item id resolves", () => {
+  it("a queued row exposes the reusable KillRun interrupt (ISI-8107 spec §5)", () => {
     render(<Composer onPost={vi.fn()} activeRun interruptWorkItem="wi-42" />);
-    // KillRun's arm button (components/KillRun.tsx) is reachable from the composer.
-    expect(screen.getByTestId("kill-arm")).toBeTruthy();
-    expect(screen.queryByTestId("composer-interrupt-pending")).toBeNull();
+    fireEvent.change(screen.getByTestId("composer-body"), {
+      target: { value: "held for the run" },
+    });
+    fireEvent.click(screen.getByTestId("composer-submit"));
+    // KillRun's arm button (components/KillRun.tsx), re-labelled for interrupt.
+    expect(screen.getByTestId("kill-arm").textContent).toBe(
+      "Interrupt & post now",
+    );
+    expect(
+      screen.queryByTestId("composer-queued-interrupt-pending"),
+    ).toBeNull();
   });
 
-  it("shows a DISABLED interrupt (not hidden) when the run is not yet identified", () => {
+  it("empty queue ⇒ helper only, no interrupt affordance (nothing to interrupt for)", () => {
     render(<Composer onPost={vi.fn()} activeRun />);
-    const pending = screen.getByTestId("composer-interrupt-pending");
+    expect(screen.queryByTestId("kill-arm")).toBeNull();
+    expect(screen.getByTestId("composer-queue-helper")).toBeTruthy();
+  });
+
+  it("no queue helper or queue when activeRun is absent (normal composer)", () => {
+    render(<Composer onPost={vi.fn()} />);
+    expect(screen.queryByTestId("composer-queue-helper")).toBeNull();
+    expect(screen.queryByTestId("composer-queue")).toBeNull();
+  });
+});
+
+// ISI-8108 (WS-2 of ISI-8105) — queued comments during a GENUINE live run:
+// accepted + held client-side (never a hard-disable), per-message Interrupt
+// (reusing the KillRun kill primitive) and Cancel, flushed on run-end or
+// interrupt under a stable Idempotency-Key.
+describe("<Composer> — queued comments (ISI-8108, ISI-8105 WS-2)", () => {
+  it("a comment during a live run is held as queued, not posted", () => {
+    const onPost = vi.fn();
+    render(<Composer onPost={onPost} activeRun />);
+    fireEvent.change(screen.getByTestId("composer-body"), {
+      target: { value: "queued thought" },
+    });
+    fireEvent.click(screen.getByTestId("composer-submit"));
+    expect(onPost).not.toHaveBeenCalled();
+    expect(screen.getByTestId("composer-queued-preview").textContent).toBe(
+      "queued thought",
+    );
+    // The QUEUED chip + honest caption (spec §4).
+    expect(screen.getByTestId("composer-queued-chip").textContent).toBe(
+      "QUEUED",
+    );
+    expect(screen.getByTestId("composer-queued-caption").textContent).toMatch(
+      /will post when the run ends/,
+    );
+    // The editor cleared so the human can keep typing.
+    expect(
+      (screen.getByTestId("composer-body") as HTMLTextAreaElement).value,
+    ).toBe("");
+  });
+
+  it("several queued: per-row Discard + a single Interrupt & post all (spec §5)", () => {
+    const onPost = vi.fn();
+    render(<Composer onPost={onPost} activeRun interruptWorkItem="wi-7" />);
+    const body = screen.getByTestId("composer-body");
+    fireEvent.change(body, { target: { value: "first" } });
+    fireEvent.click(screen.getByTestId("composer-submit"));
+    fireEvent.change(body, { target: { value: "second" } });
+    fireEvent.click(screen.getByTestId("composer-submit"));
+    expect(screen.getAllByTestId("composer-queued-item")).toHaveLength(2);
+    // One shared interrupt affordance below the list, not one per row.
+    expect(screen.getAllByTestId("kill-arm")).toHaveLength(1);
+    expect(screen.getByTestId("kill-arm").textContent).toBe(
+      "Interrupt & post all",
+    );
+    // Discard removes only its own row, with zero network calls.
+    expect(onPost).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByTestId("composer-queued-cancel")[0]);
+    expect(
+      screen
+        .getAllByTestId("composer-queued-preview")
+        .map((n) => n.textContent),
+    ).toEqual(["second"]);
+  });
+
+  it("the queue posts verbatim (under its idempotency key) when the run ends", async () => {
+    const onPost = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(<Composer onPost={onPost} activeRun />);
+    fireEvent.change(screen.getByTestId("composer-body"), {
+      target: { value: "after the run" },
+    });
+    fireEvent.click(screen.getByTestId("composer-submit"));
+    rerender(<Composer onPost={onPost} activeRun={false} />);
+    await waitFor(() => expect(onPost).toHaveBeenCalledTimes(1));
+    const [arg, idemKey] = onPost.mock.calls[0];
+    expect(arg).toEqual({ body: "after the run" });
+    expect(idemKey).toMatch(/^queued-/);
+    await waitFor(() =>
+      expect(screen.queryByTestId("composer-queue")).toBeNull(),
+    );
+  });
+
+  it("multiple queued comments flush in submission order", async () => {
+    const onPost = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(<Composer onPost={onPost} activeRun />);
+    const body = screen.getByTestId("composer-body");
+    fireEvent.change(body, { target: { value: "one" } });
+    fireEvent.click(screen.getByTestId("composer-submit"));
+    fireEvent.change(body, { target: { value: "two" } });
+    fireEvent.click(screen.getByTestId("composer-submit"));
+    rerender(<Composer onPost={onPost} activeRun={false} />);
+    await waitFor(() => expect(onPost).toHaveBeenCalledTimes(2));
+    expect(onPost.mock.calls[0][0]).toEqual({ body: "one" });
+    expect(onPost.mock.calls[1][0]).toEqual({ body: "two" });
+  });
+
+  it("Cancel means the comment is NEVER posted — not even after the run ends", async () => {
+    const onPost = vi.fn();
+    const { rerender } = render(<Composer onPost={onPost} activeRun />);
+    fireEvent.change(screen.getByTestId("composer-body"), {
+      target: { value: "never mind" },
+    });
+    fireEvent.click(screen.getByTestId("composer-submit"));
+    fireEvent.click(screen.getByTestId("composer-queued-cancel"));
+    rerender(<Composer onPost={onPost} activeRun={false} />);
+    // Give any (wrong) flush a chance to fire, then assert nothing did.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(onPost).not.toHaveBeenCalled();
+  });
+
+  it("a failed flush keeps the comment held; the retry reuses the same key", async () => {
+    const onPost = vi.fn().mockRejectedValueOnce(new Error("network"));
+    const { rerender } = render(<Composer onPost={onPost} activeRun />);
+    fireEvent.change(screen.getByTestId("composer-body"), {
+      target: { value: "held" },
+    });
+    fireEvent.click(screen.getByTestId("composer-submit"));
+    rerender(<Composer onPost={onPost} activeRun={false} />);
+    await waitFor(() => expect(onPost).toHaveBeenCalledTimes(1));
+    // Still queued after the failed post — nothing silently dropped.
+    expect(screen.getByTestId("composer-queued-preview").textContent).toBe(
+      "held",
+    );
+    // The next run-end transition retries; same Idempotency-Key.
+    rerender(<Composer onPost={onPost} activeRun />);
+    rerender(<Composer onPost={onPost} activeRun={false} />);
+    await waitFor(() => expect(onPost).toHaveBeenCalledTimes(2));
+    expect(onPost.mock.calls[1][1]).toBe(onPost.mock.calls[0][1]);
+    await waitFor(() =>
+      expect(screen.queryByTestId("composer-queue")).toBeNull(),
+    );
+  });
+
+  it("queued rows show a DISABLED interrupt while the run is unidentified (spec §7)", () => {
+    render(<Composer onPost={vi.fn()} activeRun />);
+    fireEvent.change(screen.getByTestId("composer-body"), {
+      target: { value: "held" },
+    });
+    fireEvent.click(screen.getByTestId("composer-submit"));
+    const pending = screen.getByTestId("composer-queued-interrupt-pending");
     expect(pending).toBeDisabled();
     expect(pending.getAttribute("title")).toMatch(
-      /once the live run is identified/i,
+      /once the run is identified/i,
     );
-    expect(screen.queryByTestId("kill-arm")).toBeNull();
+    // Never a dead end: Discard stays live alongside the disabled interrupt.
+    expect(screen.getByTestId("composer-queued-cancel")).not.toBeDisabled();
   });
 
-  it("no run status region when activeRun is absent (normal composer)", () => {
-    render(<Composer onPost={vi.fn()} />);
-    expect(screen.queryByTestId("composer-run-status")).toBeNull();
+  it("Interrupt issues the kill and delivers the queued comment (spec §5)", async () => {
+    const onPost = vi.fn().mockResolvedValue(undefined);
+    const fetchMock = vi.fn().mockResolvedValue({ status: 200 } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      render(<Composer onPost={onPost} activeRun interruptWorkItem="wi-9" />);
+      fireEvent.change(screen.getByTestId("composer-body"), {
+        target: { value: "interrupt please" },
+      });
+      fireEvent.click(screen.getByTestId("composer-submit"));
+      // KillRun's two-click guard, re-labelled for the interrupt intent.
+      expect(screen.getByTestId("kill-arm").textContent).toBe(
+        "Interrupt & post now",
+      );
+      fireEvent.click(screen.getByTestId("kill-arm"));
+      expect(screen.getByTestId("kill-confirm").textContent).toBe(
+        "Interrupt run & post?",
+      );
+      fireEvent.click(screen.getByTestId("kill-confirm"));
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith("/api/work-items/wi-9/kill", {
+          method: "POST",
+        }),
+      );
+      // On the accepted kill the held post replays carrying its idem key.
+      await waitFor(() =>
+        expect(onPost).toHaveBeenCalledWith(
+          { body: "interrupt please" },
+          expect.stringMatching(/^queued-/),
+        ),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("composer-queue")).toBeNull(),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

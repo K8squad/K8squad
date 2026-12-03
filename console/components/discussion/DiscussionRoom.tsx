@@ -654,8 +654,21 @@ export function DiscussionRoom({
   }, [partyOpener, terminalSession, client, projectId, threadId]);
 
   const post = useCallback(
-    async (body: { body: string; parentId?: string; audience?: string }) => {
-      const created = await client.postMessage(projectId, threadId, body);
+    async (
+      body: { body: string; parentId?: string; audience?: string },
+      // ISI-8108 (ISI-8105 WS-2, per the ISI-8107 spec): a HELD comment
+      // replays under the Idempotency-Key it was queued with
+      // (lib/discussion/api.ts → BFF → internal/discussion/handler.go
+      // postMessage), so a retried flush collapses to one stored message
+      // server-side. The idle path passes no key (unchanged behaviour).
+      idemKey?: string,
+    ) => {
+      const created = await client.postMessage(
+        projectId,
+        threadId,
+        body,
+        idemKey,
+      );
       // Optimistic upsert; the SSE echo is deduped by id.
       setMessages((cur) =>
         applyRoomEvent(cur, { type: "message.created", message: created }),

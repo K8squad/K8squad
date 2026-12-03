@@ -19,9 +19,22 @@ type KillState = "idle" | "armed" | "killing" | "done" | "conflict" | "error";
 export function KillRun({
   workItem,
   phase,
+  label,
+  confirmLabel,
+  firingLabel,
+  onKilled,
 }: {
   workItem: string;
   phase?: string;
+  /** Arm-button copy override (e.g. the composer's queued-row "Interrupt"). */
+  label?: string;
+  /** Armed-state confirm-button copy override (default "Confirm kill"). */
+  confirmLabel?: string;
+  /** In-flight confirm-button copy override (default "Killing…"). */
+  firingLabel?: string;
+  /** Called once a kill POST is accepted (HTTP 200) — the composer's queued
+      rows use it to flush the held comments after an interrupt. */
+  onKilled?: () => void;
 }) {
   const [state, setState] = useState<KillState>("idle");
   const [detail, setDetail] = useState<string>("");
@@ -42,6 +55,7 @@ export function KillRun({
       );
       if (res.status === 200) {
         setState("done");
+        onKilled?.();
         return;
       }
       if (res.status === 409) {
@@ -84,7 +98,9 @@ export function KillRun({
             disabled={state === "killing"}
             onClick={fire}
           >
-            {state === "killing" ? "Killing…" : "Confirm kill"}
+            {state === "killing"
+              ? (firingLabel ?? "Killing…")
+              : (confirmLabel ?? "Confirm kill")}
           </button>
           <button
             data-testid="kill-abort"
@@ -100,7 +116,7 @@ export function KillRun({
           disabled={state === "error"}
           onClick={() => setState("armed")}
         >
-          Kill
+          {label ?? "Kill"}
         </button>
       )}
       {state === "conflict" || state === "error" ? (

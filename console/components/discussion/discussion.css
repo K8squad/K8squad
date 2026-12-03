@@ -328,22 +328,53 @@
   cursor: not-allowed;
 }
 
-/* ISI-7906 (WS-B of ISI-7893) — run-aware composer lock: the explanatory copy +
-   interrupt shown below the row while a run this room triggered is live. */
-.ksq-composer__run-status {
+/* ISI-8108 (WS-2 of ISI-8105), per the approved ISI-8107 spec (§8) — the
+   queued-comment surface that REPLACES the retired run-status banner
+   (.ksq-composer__run-status / __run-msg / __interrupt-pending, spec §2):
+   one row per comment held while a genuine run is live. */
+.ksq-composer__queue {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ksq-composer__queued {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-left: 3px solid #f59e0b; /* amber rail = held (spec §8) */
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.ksq-composer__queued-head {
+  display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 8px;
+  gap: 8px;
   font-size: 12px;
   color: var(--muted, #6b7280);
 }
-.ksq-composer__run-msg {
-  flex: 1 1 auto;
+.ksq-composer__queued-caption {
   min-width: 0;
 }
-.ksq-composer__interrupt-pending {
+.ksq-composer__queued-preview {
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ksq-composer__queued-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ksq-composer__queued-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+.ksq-composer__queued-interrupt-pending {
   background: transparent;
   color: var(--muted, #6b7280);
   border: 1px solid var(--border);
@@ -352,6 +383,16 @@
   font-size: 12px;
   cursor: not-allowed;
   opacity: 0.6;
+}
+.ksq-composer__queued-discard {
+  font-size: 12px;
+}
+/* The helper line under the composer while a run is live (spec §4 "helper
+   under composer") — the honest replacement for the retired banner copy. */
+.ksq-composer__queue-helper {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--muted, #6b7280);
 }
 
 /* ISI-4929: @-mention popover (§4.3) + direct-audience chip (§4.2). */
