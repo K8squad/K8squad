@@ -6,6 +6,7 @@ import {
   expireStale,
   groupByMessage,
   hasActiveWork,
+  hasConfirmedLiveWork,
   resolveActiveRunWorkItem,
   seedWatches,
   watchKey,
@@ -47,13 +48,19 @@ describe("dispatchTargets", () => {
     ).toEqual(["john", "bmad-pm"]);
   });
 
-  it("broadcasts a HUMAN bare-party post to the whole dispatchable roster (ISI-5265)", () => {
-    // No @-mention + party + human author ⇒ the backend broadcasts to every
-    // dispatchable roster agent (paused/blocked skipped), so the affordance must
-    // show a working row for each. Default author is human.
+  it("a bare-party post seeds nobody — a plain comment must not fake a run (ISI-8106)", () => {
+    // No @-mention + party ⇒ NOTHING seeded, for either author kind: the FE
+    // cannot confirm the server's bare-party broadcast (ISI-5265/ISI-7770) at
+    // post time, and the pre-fix optimistic whole-roster watch storm latched
+    // the composer's "run in progress" lock for the full timeout (ISI-8105).
     expect(
       dispatchTargets("just a note to the room", undefined, ROSTER),
-    ).toEqual(["john", "bmad-pm"]);
+    ).toEqual([]);
+    expect(
+      dispatchTargets("just a note to the room", undefined, ROSTER, {
+        authoredByAgent: true,
+      }),
+    ).toEqual([]);
   });
 
   it("an AGENT bare-party post dispatches nobody (loop-safety)", () => {
@@ -112,26 +119,6 @@ describe("dispatchTargets", () => {
     }));
     const body = big.map((a) => `@${a.name}`).join(" ");
     expect(dispatchTargets(body, undefined, big)).toHaveLength(5);
-  });
-
-  it("caps a human bare-party broadcast at 25", () => {
-    const big: DispatchRosterAgent[] = Array.from({ length: 30 }, (_, i) => ({
-      id: `a${i}`,
-      name: `a${i}`,
-      status: "idle",
-    }));
-    // No @-mention ⇒ broadcast; the whole 30-agent roster is dispatchable but
-    // the broadcast cap bounds the affordance at 25.
-    expect(
-      dispatchTargets("what does everyone think?", undefined, big),
-    ).toHaveLength(25);
-  });
-
-  it("broadcast skips paused/blocked agents (opt-out holds on the broadcast path)", () => {
-    expect(dispatchTargets("room, thoughts?", undefined, ROSTER)).toEqual([
-      "john",
-      "bmad-pm",
-    ]);
   });
 
   it("an explicit @-mention still targets only mentioned agents, not a broadcast", () => {
@@ -472,5 +459,53 @@ describe("applyLivePresence (ISI-7772)", () => {
     const ws = [watch("ada")];
     expect(applyLivePresence(ws, null)).not.toBe(ws);
     expect(applyLivePresence(ws, null)).toEqual(ws);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// hasConfirmedLiveWork — ISI-8106 (WS-1 of ISI-8105): the composer busy-bit
+// requires PRESENCE-CONFIRMED liveness; an optimistic seed alone must never
+// latch the lock — unconfirmable liveness fails OPEN.
+// ---------------------------------------------------------------------------
+
+describe("hasConfirmedLiveWork", () => {
+  const seeded = seedWatches([], {
+    messageId: "m1",
+    agentNames: ["john"],
+    now: 1_000,
+  });
+
+  it("no presence feed ⇒ false (the lock fails open, never latches)", () => {
+    expect(hasConfirmedLiveWork(seeded, undefined)).toBe(false);
+    expect(hasConfirmedLiveWork(seeded, null)).toBe(false);
+  });
+
+  it("absent or idle agent in the feed ⇒ false", () => {
+    expect(hasConfirmedLiveWork(seeded, {})).toBe(false);
+    expect(hasConfirmedLiveWork(seeded, { marcus: { state: "running" } })).toBe(
+      false,
+    );
+  });
+
+  it("genuinely queued or running agent ⇒ true", () => {
+    expect(hasConfirmedLiveWork(seeded, { john: { state: "running" } })).toBe(
+      true,
+    );
+    expect(hasConfirmedLiveWork(seeded, { john: { state: "queued" } })).toBe(
+      true,
+    );
+  });
+
+  it("matches the feed key case-insensitively (name-keyed feed)", () => {
+    expect(hasConfirmedLiveWork(seeded, { John: { state: "running" } })).toBe(
+      true,
+    );
+  });
+
+  it("a non-working watch never locks, even while the agent is live", () => {
+    const replied = applyReply(seeded, agentMsg({ authorPrincipal: "john" }));
+    expect(hasConfirmedLiveWork(replied, { john: { state: "running" } })).toBe(
+      false,
+    );
   });
 });
