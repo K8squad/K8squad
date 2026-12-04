@@ -301,7 +301,9 @@ describe("reassignAgentRole", () => {
   it("changes only the targeted agent's role, by UID", () => {
     const next = reassignAgentRole(r, "a1", "Product Manager");
     const plat = next.teams.find((t) => t.uid === "t-plat")!;
-    expect(plat.agents.find((a) => a.id === "a1")!.role).toBe("Product Manager");
+    expect(plat.agents.find((a) => a.id === "a1")!.role).toBe(
+      "Product Manager",
+    );
     // Its teammate is untouched.
     expect(plat.agents.find((a) => a.id === "a2")!.role).toBe("PM");
   });
