@@ -64,6 +64,22 @@ const (
 	RunPhaseCancelled RunPhase = "Cancelled"
 )
 
+// RunTTLSecondsAnnotation is the per-run retention override for the operator's
+// terminal-run TTL reaper (ISI-8195 — the durable fix for ISI-8174 Option 1):
+// how many seconds a terminal (Succeeded/Failed/Cancelled) Run may linger in
+// etcd before the reaper deletes it. "0" opts the Run out of reaping entirely
+// (the keep-forever escape hatch for audit-sensitive Runs); absent means the
+// operator-wide default (KSQUAD_RUN_TTL_SECONDS, 24h).
+//
+// It is metadata-level rather than a spec field deliberately: retention is an
+// operational knob, not a correctness input to the §8 state machine — an
+// annotation can be applied or changed after creation (retroactive backlog
+// pruning, keep-forever exemptions on live Runs) and carries no CRD schema or
+// deepcopy churn. A Job-style spec.ttlSecondsAfterFinished must be decided at
+// creation and cannot exempt the Runs that already exist, which is exactly
+// the population a reaper has to act on.
+const RunTTLSecondsAnnotation = "ksquad.io/run-ttl-seconds"
+
 // LLM interaction types for tracking different kinds of LLM interactions
 const (
 	// InteractionPrompt represents an LLM prompt/request

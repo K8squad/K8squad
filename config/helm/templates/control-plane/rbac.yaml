@@ -66,8 +66,10 @@ rules:
   # runs split out of the read-only pack (ISI-4132): the M1.3 intake sweep
   # CREATES Run CRs for due board tickets (pkg/controller/rundrive/intake.go).
   # Without create, dispatch 403s forever on a fresh install.
+  # delete (ISI-8195): the terminal-run TTL reaper GCs expired terminal Runs
+  # (pkg/controller/run/reaper.go).
   resources: [runs]
-  verbs: [create, get, list, watch]
+  verbs: [create, delete, get, list, watch]
 - apiGroups: [ksquad.io]
   # mcpservers split out of the read-only pack (ISI-4867): the team reconciler
   # provisions the built-in ksquad-memory-authoring MCPServer per squad

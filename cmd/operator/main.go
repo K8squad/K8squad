@@ -671,6 +671,27 @@ func main() {
 			os.Exit(1)
 		}
 
+		// ISI-8195 (durable fix for ISI-8174 Option 1): the terminal-run TTL
+		// reaper. Terminal runs.ksquad.io (Succeeded/Failed/Cancelled) are
+		// absorbing — the status projector never requeues them — so without a
+		// reaper they are immortal in etcd, and unbounded accumulation is what
+		// starved the shared test cluster's etcd past its leader-election lease
+		// deadline (ISI-8171). The reaper sweeps on a ticker and deletes
+		// terminal Runs past their TTL: the operator default
+		// (KSQUAD_RUN_TTL_SECONDS, 24h — the same retention the ISI-8174
+		// stopgap enforced), overridable per Run via the
+		// ksquad.io/run-ttl-seconds annotation ("0" opts a Run out). It never
+		// touches non-terminal Runs. Leader-gated like every other Runnable.
+		reaperCfg := runctrl.ReaperConfigFromEnv(os.Getenv)
+		if err := mgr.Add(&runctrl.Reaper{
+			Client:     mgr.GetClient(),
+			DefaultTTL: reaperCfg.DefaultTTL,
+			Interval:   reaperCfg.Interval,
+		}); err != nil {
+			ctrl.Log.Error(err, "unable to schedule the terminal-run TTL reaper")
+			os.Exit(1)
+		}
+
 		// The Run DRIVE loop (Story 3.1/3.2/3.7, ISI-2883): advances the
 		// durable reconcile machine for every Run CR — level-triggered, every
 		// pass re-derived from Postgres (the §6.4 crash-safe contract). Its
