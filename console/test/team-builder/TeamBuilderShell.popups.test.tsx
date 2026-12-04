@@ -156,9 +156,7 @@ async function openAgentsTab() {
   await waitFor(() => expect(loadRoster).toHaveBeenCalled());
   fireEvent.click(screen.getByRole("tab", { name: "Agents" }));
   // The ORG axis renders the role-based tree (ISI-8141).
-  await waitFor(() =>
-    expect(screen.getByText("♛")).toBeDefined(),
-  );
+  await waitFor(() => expect(screen.getByText("♛")).toBeDefined());
 }
 
 /** The ORG-group rail container — scopes queries away from the Library list. */
