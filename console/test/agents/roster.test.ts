@@ -5,6 +5,7 @@ import {
   dedupeByName,
   filterRoster,
   isSelected,
+  reassignAgentRole,
   teamHierarchy,
   teamSkillSummary,
   teamUidForNamespace,
@@ -287,5 +288,44 @@ describe("teamUidForNamespace", () => {
   it("returns undefined for a namespace no listed Team occupies (caller falls back)", () => {
     expect(teamUidForNamespace(r, "ns-gone")).toBeUndefined();
     expect(teamUidForNamespace(r, "")).toBeUndefined();
+  });
+});
+
+// ISI-8145 (ISI-8085 R2): the Agents-tab role picker re-parents an agent live by
+// OPTIMISTICALLY changing its role in the roster — the rail's orgHierarchy then
+// re-derives the nesting. reassignAgentRole is that pure update; it must address
+// by UID, leave everything else by reference, and no-op to the SAME reference.
+describe("reassignAgentRole", () => {
+  const r = buildRoster(teams, agents, roles, skills);
+
+  it("changes only the targeted agent's role, by UID", () => {
+    const next = reassignAgentRole(r, "a1", "Product Manager");
+    const plat = next.teams.find((t) => t.uid === "t-plat")!;
+    expect(plat.agents.find((a) => a.id === "a1")!.role).toBe(
+      "Product Manager",
+    );
+    // Its teammate is untouched.
+    expect(plat.agents.find((a) => a.id === "a2")!.role).toBe("PM");
+  });
+
+  it("clears the role when passed undefined (the rollback-to-unset path)", () => {
+    const next = reassignAgentRole(r, "a1", undefined);
+    const plat = next.teams.find((t) => t.uid === "t-plat")!;
+    expect(plat.agents.find((a) => a.id === "a1")!.role).toBeUndefined();
+  });
+
+  it("returns the SAME reference on a no-op (agent absent or role unchanged)", () => {
+    expect(reassignAgentRole(r, "nope", "CEO")).toBe(r);
+    // a1 already holds Backend — reassigning to the same value is a no-op.
+    expect(reassignAgentRole(r, "a1", "Backend")).toBe(r);
+  });
+
+  it("reallocates only the owning team and the changed agent row", () => {
+    const next = reassignAgentRole(r, "a1", "Product Manager");
+    expect(next).not.toBe(r);
+    // The other team keeps its reference (structural sharing).
+    const growthBefore = r.teams.find((t) => t.uid === "t-growth")!;
+    const growthAfter = next.teams.find((t) => t.uid === "t-growth")!;
+    expect(growthAfter).toBe(growthBefore);
   });
 });
