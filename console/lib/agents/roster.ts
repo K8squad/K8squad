@@ -141,7 +141,7 @@ export function buildRoster(
         return {
           kind: "team" as const,
           ...t,
-          agents: claimsBucket ? byNamespace.get(t.namespace) ?? [] : [],
+          agents: claimsBucket ? (byNamespace.get(t.namespace) ?? []) : [],
         };
       }),
     // ISI-5439(1): the fleet role/skill lists can carry the same library object more than once

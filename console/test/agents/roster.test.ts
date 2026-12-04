@@ -337,7 +337,13 @@ describe("buildRoster ORG-axis dedupe (ISI-8187)", () => {
     const echoed: AgentWire[] = [
       ...agents,
       { ...agents[0] },
-      { id: "a1", name: "agent-7-echo", namespace: "ns-plat", role: "Backend", skillCount: 9 },
+      {
+        id: "a1",
+        name: "agent-7-echo",
+        namespace: "ns-plat",
+        role: "Backend",
+        skillCount: 9,
+      },
     ];
     const r = buildRoster(teams, echoed, roles, skills);
     const plat = r.teams.find((t) => t.uid === "t-plat")!;
@@ -353,13 +359,21 @@ describe("buildRoster ORG-axis dedupe (ISI-8187)", () => {
   it("renders each agent exactly once when two distinct teams share a namespace", () => {
     const colliding: TeamWire[] = [
       ...teams,
-      { name: "Platform Echo", namespace: "ns-plat", uid: "t-echo", agentCount: 2, projectCount: 1 },
+      {
+        name: "Platform Echo",
+        namespace: "ns-plat",
+        uid: "t-echo",
+        agentCount: 2,
+        projectCount: 1,
+      },
     ];
     const r = buildRoster(colliding, agents, roles, skills);
     const everyAgentId = r.teams.flatMap((t) => t.agents.map((a) => a.id));
     expect(everyAgentId.filter((id) => id === "a1")).toHaveLength(1);
     expect(everyAgentId.filter((id) => id === "a2")).toHaveLength(1);
     expect(r.teams.find((t) => t.uid === "t-echo")!.agents).toEqual([]);
-    expect(r.teams.find((t) => t.uid === "t-plat")!.agents.map((a) => a.id)).toEqual(["a1", "a2"]);
+    expect(
+      r.teams.find((t) => t.uid === "t-plat")!.agents.map((a) => a.id),
+    ).toEqual(["a1", "a2"]);
   });
 });
