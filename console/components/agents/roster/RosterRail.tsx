@@ -35,6 +35,24 @@ import {
   type RosterOrgHierarchy,
   type RosterOrgRoleNode,
 } from "@/lib/team-builder";
+import { roleLessAgents } from "@/lib/agents/addAgent";
+import type { NewAgentDraft } from "@/lib/agents/addAgent";
+import { AddAgentMenu, type AddAgentWriteState } from "./AddAgentMenu";
+
+/**
+ * The "+ Add agent" control bundle (ISI-8147): supplied by the Team Builder
+ * shell so the Agents tab's rail gains the ＋ that seeds the Unassigned tray.
+ * Absent on the standalone surface (no ＋ renders). The shell owns the POST +
+ * reload; the rail owns the popover open/closed state.
+ */
+export interface AddAgentControl {
+  /** Create a not-yet-placed agent (lands in the Unassigned tray). */
+  onCreate: (draft: NewAgentDraft) => void;
+  /** Jump to an existing role-less agent to assign its role. */
+  onPickExisting: (agentId: string) => void;
+  /** Live create state, when any. */
+  write?: AddAgentWriteState;
+}
 
 // Node-type glyphs — plain unicode so the rail needs no icon dependency and stays theme-invariant.
 // Decorative (aria-hidden): the row's text label is the accessible name.
@@ -449,6 +467,7 @@ export function RosterRail({
   onSetAgentRole,
   roleWrite,
   orgHierarchy,
+  addAgent,
 }: {
   roster: Roster;
   selection: RosterSelection;
@@ -474,9 +493,20 @@ export function RosterRail({
   onSetAgentRole?: (agent: RosterAgent, roleName: string) => void;
   /** In-flight/error write state, when any. */
   roleWrite?: RoleWriteState;
+  /**
+   * The "+ Add agent" control (ISI-8147): supplied by the Team Builder shell so
+   * the Agents tab can seed the Unassigned tray. Absent on the standalone
+   * surface — the ＋ then does not render.
+   */
+  addAgent?: AddAgentControl;
 }) {
   const [query, setQuery] = useState("");
+  const [addOpen, setAddOpen] = useState(false);
   const view = useMemo(() => filterRoster(roster, query), [roster, query]);
+  const addCandidates = useMemo(
+    () => (addAgent ? roleLessAgents(roster, orgHierarchy) : []),
+    [addAgent, roster, orgHierarchy],
+  );
   const orgDefaultSelected = isSelected(selection, roster.orgDefault);
   const roleContextByRole = useMemo(() => {
     if (roleContext == null) return undefined;
@@ -509,6 +539,29 @@ export function RosterRail({
           onChange={(e) => setQuery(e.target.value)}
           aria-label="Filter the roster"
         />
+        {addAgent && (
+          <div className="roster-rail__add">
+            <button
+              type="button"
+              className="roster-rail__add-btn"
+              aria-haspopup="dialog"
+              aria-expanded={addOpen}
+              onClick={() => setAddOpen((o) => !o)}
+            >
+              <span aria-hidden="true">＋</span> Add agent
+            </button>
+            {addOpen && (
+              <AddAgentMenu
+                roster={roster}
+                roleLessAgents={addCandidates}
+                onCreate={addAgent.onCreate}
+                onPickExisting={addAgent.onPickExisting}
+                onClose={() => setAddOpen(false)}
+                write={addAgent.write}
+              />
+            )}
+          </div>
+        )}
       </div>
 
       <div className="roster-rail__group">

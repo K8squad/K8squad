@@ -26,6 +26,7 @@ import {
 import { NodeDetail } from "./NodeDetail";
 import {
   RosterRail,
+  type AddAgentControl,
   type AgentRoleContextEntry,
   type RoleWriteState,
 } from "./RosterRail";
@@ -87,6 +88,12 @@ export interface AgentsTeamWorkspaceProps {
    */
   orgHierarchy?: RosterOrgHierarchy;
   /**
+   * The "+ Add agent" control (ISI-8147): supplied by the Team Builder shell so
+   * the Agents tab can seed the Unassigned tray. Forwarded verbatim to the
+   * rail; absent on the standalone surface (no ＋ renders).
+   */
+  addAgent?: AddAgentControl;
+  /**
    * Shell-driven selection (ISI-8139; approved design ISI-8126 Rev 2.3): when
    * the Team Builder shell owns the detail drawer it passes `onSelect` so a
    * rail row routes its selection UP to the shell instead of this workspace
@@ -108,6 +115,7 @@ export function AgentsTeamWorkspace({
   onSetAgentRole,
   roleWrite,
   orgHierarchy,
+  addAgent,
   selection: shellSelection,
   onSelect: shellOnSelect,
 }: AgentsTeamWorkspaceProps) {
@@ -179,6 +187,7 @@ export function AgentsTeamWorkspace({
         onSetAgentRole={onSetAgentRole}
         roleWrite={roleWrite}
         orgHierarchy={orgHierarchy}
+        addAgent={addAgent}
       />
       {/*
         One detail surface (ISI-8139): the inline two-pane only renders
