@@ -105,19 +105,45 @@ export function buildRoster(
   roles: RoleWire[],
   skills: SkillWire[],
 ): Roster {
+  // ISI-8187: a fleet LIST can echo a row, and the ISI-8117 team-gen split-brain can mint two
+  // Team records in one namespace. The ORG axis must render each logical object exactly once:
+  //  - agents dedupe by uid (id) while bucketing, so a repeated agent row cannot double-render;
+  //  - teams dedupe by uid, and each namespace agent bucket is claimed ONCE by the first listed
+  //    Team in that namespace. A namespace-colliding second Team renders with no agents rather
+  //    than carrying a copy of the same bucket (every colliding team would otherwise re-render
+  //    the whole bucket). Colliding teams stay listed so the skew stays diagnosable.
   const byNamespace = new Map<string, RosterAgent[]>();
+  const seenAgentIds = new Set<string>();
   for (const a of agents) {
+    if (a.id) {
+      if (seenAgentIds.has(a.id)) continue;
+      seenAgentIds.add(a.id);
+    }
     const bucket = byNamespace.get(a.namespace);
     const node: RosterAgent = { kind: "agent", ...a };
     if (bucket) bucket.push(node);
     else byNamespace.set(a.namespace, [node]);
   }
+  const seenTeamUids = new Set<string>();
+  const claimedNamespaces = new Set<string>();
   return {
-    teams: teams.map((t) => ({
-      kind: "team" as const,
-      ...t,
-      agents: byNamespace.get(t.namespace) ?? [],
-    })),
+    teams: teams
+      .filter((t) => {
+        if (t.uid) {
+          if (seenTeamUids.has(t.uid)) return false;
+          seenTeamUids.add(t.uid);
+        }
+        return true;
+      })
+      .map((t) => {
+        const claimsBucket = !claimedNamespaces.has(t.namespace);
+        claimedNamespaces.add(t.namespace);
+        return {
+          kind: "team" as const,
+          ...t,
+          agents: claimsBucket ? (byNamespace.get(t.namespace) ?? []) : [],
+        };
+      }),
     // ISI-5439(1): the fleet role/skill lists can carry the same library object more than once
     // (aggregated per referencing agent/team server-side), which rendered duplicate rail rows. The
     // rail's UI identity for a library object is its NAME — selection + NodeDetail.resolve key by

@@ -329,3 +329,51 @@ describe("reassignAgentRole", () => {
     expect(growthAfter).toBe(growthBefore);
   });
 });
+
+// ISI-8187 - the ORG axis must render each logical object exactly once even when a fleet LIST
+// echoes rows or namespace-colliding Team records exist (the ISI-8117 team-gen split-brain).
+describe("buildRoster ORG-axis dedupe (ISI-8187)", () => {
+  it("collapses repeated agent rows sharing an id (LIST echo) to a single node", () => {
+    const echoed: AgentWire[] = [
+      ...agents,
+      { ...agents[0] },
+      {
+        id: "a1",
+        name: "agent-7-echo",
+        namespace: "ns-plat",
+        role: "Backend",
+        skillCount: 9,
+      },
+    ];
+    const r = buildRoster(teams, echoed, roles, skills);
+    const plat = r.teams.find((t) => t.uid === "t-plat")!;
+    expect(plat.agents.filter((a) => a.id === "a1")).toHaveLength(1);
+    expect(plat.agents.map((a) => a.id)).toEqual(["a1", "a2"]);
+  });
+
+  it("collapses repeated team rows sharing a uid to a single team node", () => {
+    const r = buildRoster([...teams, { ...teams[0] }], agents, roles, skills);
+    expect(r.teams.filter((t) => t.uid === "t-plat")).toHaveLength(1);
+  });
+
+  it("renders each agent exactly once when two distinct teams share a namespace", () => {
+    const colliding: TeamWire[] = [
+      ...teams,
+      {
+        name: "Platform Echo",
+        namespace: "ns-plat",
+        uid: "t-echo",
+        agentCount: 2,
+        projectCount: 1,
+      },
+    ];
+    const r = buildRoster(colliding, agents, roles, skills);
+    const everyAgentId = r.teams.flatMap((t) => t.agents.map((a) => a.id));
+    expect(everyAgentId.filter((id) => id === "a1")).toHaveLength(1);
+    expect(everyAgentId.filter((id) => id === "a2")).toHaveLength(1);
+    expect(r.teams.find((t) => t.uid === "t-echo")!.agents).toEqual([]);
+    expect(
+      r.teams.find((t) => t.uid === "t-plat")!.agents.map((a) => a.id),
+    ).toEqual(["a1", "a2"]);
+  });
+});
