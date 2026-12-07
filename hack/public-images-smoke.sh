@@ -40,7 +40,14 @@ CP_NS="${CP_NS:-k8squad-system}"                 # control-plane namespace (char
 CRDS_NS="${CRDS_NS:-k8squad-crds}"               # CRD chart release namespace (kept separate)
 PG_NAME="${PG_NAME:-k8squad-pg-smoke}"           # disposable Postgres for the dev DSN path
 PG_NS="${PG_NS:-k8squad-smoke-db}"               # separate ns: the CP ns is chart-owned
-PG_IMAGE="${PG_IMAGE:-postgres:16-alpine}"
+# ksquad-memory IS the pgvector store (ADR-004/OQ10): its first migration runs
+# `CREATE EXTENSION vector` and memory.Open() fails CLOSED when the extension is
+# unavailable ("pgvector extension absent — refusing to start"). A plain
+# postgres:16-alpine has no vector control files, so memory CrashLoopBackOffs and
+# helm --wait never completes (ISI-8226). The honest public-adopter backing store
+# must therefore ship pgvector — same image the l1.yml memory suite uses so
+# `CREATE EXTENSION vector` succeeds. Overridable for air-gapped mirrors.
+PG_IMAGE="${PG_IMAGE:-pgvector/pgvector:pg16}"
 DEFAULT_MODEL="${DEFAULT_MODEL:-claude-sonnet-4}"
 STORAGE_CLASS="${STORAGE_CLASS:-standard}"       # kind default StorageClass
 INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-10m}"
