@@ -67,6 +67,21 @@ dump_cp_diag() {
   kubectl describe pods -n "$CP_NS" -l ksquad.io/component=migrate 2>&1 || true
   echo "--- migrate pod(s) logs ---"
   kubectl logs -n "$CP_NS" -l ksquad.io/component=migrate --all-containers --tail=200 2>&1 || true
+  # Any pod that never reached Ready (CrashLoopBackOff, Pending, probe-failing):
+  # describe + current AND previous logs. The migrate hook is no longer the only
+  # way this lane wedges — once images pull, a control-plane Deployment can
+  # crash-loop (e.g. missing writable scratch / required config), and helm just
+  # reports "context deadline exceeded" with no cause.
+  echo "--- not-Ready pod(s): describe + logs (current + previous) ---"
+  for p in $(kubectl get pods -n "$CP_NS" -o json 2>/dev/null \
+      | jq -r '.items[] | select((.status.conditions // []) | any(.type=="Ready" and .status=="True") | not) | .metadata.name' 2>/dev/null); do
+    echo "===== POD $p ====="
+    kubectl describe pod "$p" -n "$CP_NS" 2>&1 | tail -45 || true
+    echo "----- $p logs (current) -----"
+    kubectl logs "$p" -n "$CP_NS" --all-containers --tail=120 2>&1 || true
+    echo "----- $p logs (previous) -----"
+    kubectl logs "$p" -n "$CP_NS" --all-containers --previous --tail=120 2>&1 || true
+  done
   echo "--- events ($CP_NS, most recent last) ---"
   kubectl get events -n "$CP_NS" --sort-by=.lastTimestamp 2>&1 | tail -40 || true
   echo "::endgroup::"
