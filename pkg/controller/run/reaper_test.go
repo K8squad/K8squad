@@ -23,8 +23,10 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	api "github.com/K8squad/K8squad/api/v1alpha1"
 )
@@ -69,6 +71,7 @@ func TestReaperSweep(t *testing.T) {
 		{"annotation lengthens ttl", reaperFixture("r-long", api.RunPhaseSucceeded, 25*time.Hour, map[string]string{api.RunTTLSecondsAnnotation: "172800"}), false},
 		{"annotation zero opts out", reaperFixture("r-keep", api.RunPhaseSucceeded, 200*time.Hour, map[string]string{api.RunTTLSecondsAnnotation: "0"}), false},
 		{"unparseable annotation falls back to default", reaperFixture("r-bad", api.RunPhaseSucceeded, 25*time.Hour, map[string]string{api.RunTTLSecondsAnnotation: "soon"}), true},
+		{"negative annotation falls back to default", reaperFixture("r-neg", api.RunPhaseSucceeded, 25*time.Hour, map[string]string{api.RunTTLSecondsAnnotation: "-100"}), true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -139,6 +142,81 @@ func TestReaperStartReturnsOnContextDone(t *testing.T) {
 	cancel()
 	if err := r.Start(ctx); err != nil {
 		t.Fatalf("Start on a cancelled context: %v", err)
+	}
+}
+
+// A delete that races the sweep (the Run vanished between LIST and DELETE) is
+// a NotFound and counts as a no-op, not an error; an unexpected delete error is
+// logged and the sweep continues with the rest of the backlog.
+func TestReaperSweepDeleteErrors(t *testing.T) {
+	t.Run("NotFound on delete is a silent no-op", func(t *testing.T) {
+		expired := reaperFixture("r-gone", api.RunPhaseSucceeded, 100*time.Hour, nil)
+		base := reaperClient(t, expired)
+		c := interceptorOver(base, interceptor.Funcs{
+			Delete: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.DeleteOption) error {
+				return apierrors.NewNotFound(schema.GroupResource{Group: "ksquad.io", Resource: "runs"}, obj.GetName())
+			},
+		})
+		r := &Reaper{Client: c, DefaultTTL: DefaultRunTTL, Clock: func() time.Time { return reaperNow }}
+		deleted, err := r.Sweep(context.Background())
+		if err != nil {
+			t.Fatalf("Sweep: %v", err)
+		}
+		if deleted != 0 {
+			t.Fatalf("NotFound delete counted as deleted=%d, want 0", deleted)
+		}
+	})
+
+	t.Run("unexpected delete error is logged and the sweep continues", func(t *testing.T) {
+		expired := reaperFixture("r-wedged", api.RunPhaseSucceeded, 100*time.Hour, nil)
+		base := reaperClient(t, expired)
+		c := interceptorOver(base, interceptor.Funcs{
+			Delete: func(_ context.Context, _ client.WithWatch, _ client.Object, _ ...client.DeleteOption) error {
+				return apierrors.NewConflict(schema.GroupResource{Group: "ksquad.io", Resource: "runs"}, "r-wedged", nil)
+			},
+		})
+		r := &Reaper{Client: c, DefaultTTL: DefaultRunTTL, Clock: func() time.Time { return reaperNow }}
+		deleted, err := r.Sweep(context.Background())
+		if err != nil {
+			t.Fatalf("Sweep returned a per-object delete failure: %v", err)
+		}
+		if deleted != 0 {
+			t.Fatalf("failed delete counted as deleted=%d, want 0", deleted)
+		}
+	})
+}
+
+// A non-positive Interval falls back to DefaultRunTTLSweepInterval; the
+// immediate first sweep still runs, then the cancelled context ends Start.
+func TestReaperStartIntervalFallback(t *testing.T) {
+	c := reaperClient(t)
+	r := &Reaper{Client: c, DefaultTTL: DefaultRunTTL, Interval: 0, Clock: func() time.Time { return reaperNow }}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := r.Start(ctx); err != nil {
+		t.Fatalf("Start with zero interval: %v", err)
+	}
+}
+
+// Start's immediate first sweep clears a pre-existing backlog (the reboot-hygiene
+// path, deleted>0), and the ticker then drives steady-state sweeps until the
+// context ends.
+func TestReaperStartInitialSweepAndTick(t *testing.T) {
+	old := reaperFixture("r-backlog", api.RunPhaseSucceeded, 100*time.Hour, nil)
+	c := reaperClient(t, old)
+	r := &Reaper{Client: c, DefaultTTL: DefaultRunTTL, Interval: time.Millisecond, Clock: func() time.Time { return reaperNow }}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- r.Start(ctx) }()
+	// Give the immediate sweep (deletes the backlog) and a few ticks time to run.
+	time.Sleep(25 * time.Millisecond)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := c.Get(context.Background(), client.ObjectKeyFromObject(old), &api.Run{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("initial sweep did not reap the backlog Run: err=%v", err)
 	}
 }
 

@@ -12,7 +12,6 @@
   "github.com/K8squad/K8squad/cmd/scm-webhook": 50.3,
   "github.com/K8squad/K8squad/cmd/shim": 53.3,
   "github.com/K8squad/K8squad/cmd/webhook": 0,
-  "github.com/K8squad/K8squad/console/node_modules/flatted/golang/pkg/flatted": 0,
   "github.com/K8squad/K8squad/conformance": 76.3,
   "github.com/K8squad/K8squad/db": 8.6,
   "github.com/K8squad/K8squad/internal/a2a": 77,
