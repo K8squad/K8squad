@@ -114,12 +114,21 @@ group "STEP 3 — helm install $CRDS_RELEASE then $RELEASE (published chart, DEF
 # helm --wait blocks on the pre-install/pre-upgrade ksquad-migrate hook Job:
 # if --migrate-only is rejected by the resolved apiserver image (the ISI-7277
 # failure mode), this install fails closed right here.
+#
+# namespace.create=false: the pre-install migrate hook runs in $CP_NS, so the
+# namespace must already exist when hooks fire — hence --create-namespace. But
+# the CP chart otherwise renders+OWNS Namespace/$CP_NS (namespace.create=true
+# default), which then collides with the imperatively-created one:
+#   Error: namespaces "k8squad-system" already exists
+# Drop the chart-owned Namespace and let --create-namespace provide the
+# (unowned) namespace for the hook + storage. Same pattern as test-crd-upgrade.sh.
 helm upgrade --install "$CRDS_RELEASE" "$CHART_REPO_NAME/k8squad-crds" \
   --namespace "$CRDS_NS" --create-namespace \
   --wait --timeout 5m \
   || fail "CRDs chart install failed (published chart=$CRDS_CHART_VERSION)"
 helm upgrade --install "$RELEASE" "$CHART_REPO_NAME/k8squad" \
   --namespace "$CP_NS" --create-namespace \
+  --set namespace.create=false \
   --set controlPlane.enabled=true \
   --set "controlPlane.database.dsn=$DSN" \
   --set "controlPlane.nats.persistence.storageClassName=$STORAGE_CLASS" \
