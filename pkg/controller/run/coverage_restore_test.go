@@ -25,6 +25,7 @@ package run
 import (
 	"context"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -437,6 +438,93 @@ func TestEnsureManifestProjectionErrors(t *testing.T) {
 		_, err = NewAssembler(c, toolchain.PlatformConfig{}).EnsureManifest(context.Background(), run)
 		require.Error(t, err)
 	})
+}
+
+// --- Reaper branch coverage (ISI-8223) ---
+
+// Sweep returns an error when the List call fails.
+func TestReaperSweepListError(t *testing.T) {
+	base := reaperClient(t)
+	c := interceptorOver(base.(client.WithWatch), interceptor.Funcs{
+		List: func(_ context.Context, _ client.WithWatch, _ client.ObjectList, _ ...client.ListOption) error {
+			return assertErr("simulated list failure")
+		},
+	})
+	r := &Reaper{Client: c, DefaultTTL: DefaultRunTTL, Clock: func() time.Time { return reaperNow }}
+	_, err := r.Sweep(context.Background())
+	if err == nil {
+		t.Fatal("expected error from Sweep on list failure")
+	}
+}
+
+// Sweep logs-and-continues on a non-NotFound delete error (the wedged-run guard).
+func TestReaperSweepDeleteError(t *testing.T) {
+	stale := reaperFixture("r-stale-err", api.RunPhaseSucceeded, 25*time.Hour, nil)
+	base := reaperClient(t, stale)
+	c := interceptorOver(base.(client.WithWatch), interceptor.Funcs{
+		Delete: func(_ context.Context, _ client.WithWatch, _ client.Object, _ ...client.DeleteOption) error {
+			return assertErr("delete rejected")
+		},
+	})
+	r := &Reaper{Client: c, DefaultTTL: DefaultRunTTL, Clock: func() time.Time { return reaperNow }}
+	deleted, err := r.Sweep(context.Background())
+	if err != nil {
+		t.Fatalf("Sweep should not return error on a per-object delete failure: %v", err)
+	}
+	if deleted != 0 {
+		t.Fatalf("Sweep deleted=%d, want 0 (delete failed, log-and-continue)", deleted)
+	}
+}
+
+// Sweep treats an IsNotFound delete response as a concurrent delete — it
+// continues rather than counting or erroring.
+func TestReaperSweepDeleteNotFound(t *testing.T) {
+	stale := reaperFixture("r-stale-gone", api.RunPhaseSucceeded, 25*time.Hour, nil)
+	base := reaperClient(t, stale)
+	c := interceptorOver(base.(client.WithWatch), interceptor.Funcs{
+		Delete: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.DeleteOption) error {
+			return apierrors.NewNotFound(schema.GroupResource{Resource: "runs"}, obj.GetName())
+		},
+	})
+	r := &Reaper{Client: c, DefaultTTL: DefaultRunTTL, Clock: func() time.Time { return reaperNow }}
+	deleted, err := r.Sweep(context.Background())
+	if err != nil {
+		t.Fatalf("Sweep should not error on IsNotFound: %v", err)
+	}
+	if deleted != 0 {
+		t.Fatalf("Sweep deleted=%d, want 0 (NotFound = not counted)", deleted)
+	}
+}
+
+// ttlFor: a negative annotation value is treated as the default.
+func TestTTLForNegativeAnnotation(t *testing.T) {
+	run := reaperFixture("r-neg", api.RunPhaseSucceeded, 25*time.Hour,
+		map[string]string{api.RunTTLSecondsAnnotation: "-1"})
+	r := &Reaper{DefaultTTL: DefaultRunTTL}
+	ttl, reap := r.ttlFor(run)
+	if !reap {
+		t.Fatal("expected reap=true when negative annotation falls back to default")
+	}
+	if ttl != DefaultRunTTL {
+		t.Fatalf("ttl=%v, want %v (default)", ttl, DefaultRunTTL)
+	}
+}
+
+// runClusterObjectName truncates long names to the DNS-subdomain limit.
+func TestRunClusterObjectNameTruncation(t *testing.T) {
+	run := &api.Run{}
+	run.Namespace = string(make([]byte, 130))
+	run.Name = string(make([]byte, 130))
+	for i := range run.Namespace {
+		run.Namespace = run.Namespace[:i] + "a" + run.Namespace[i+1:]
+	}
+	for i := range run.Name {
+		run.Name = run.Name[:i] + "b" + run.Name[i+1:]
+	}
+	got := runClusterObjectName(run)
+	if len(got) > 253 {
+		t.Fatalf("runClusterObjectName returned name of length %d, want ≤253", len(got))
+	}
 }
 
 // --- helpers ---
