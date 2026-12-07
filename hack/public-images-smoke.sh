@@ -67,6 +67,21 @@ dump_cp_diag() {
   kubectl describe pods -n "$CP_NS" -l ksquad.io/component=migrate 2>&1 || true
   echo "--- migrate pod(s) logs ---"
   kubectl logs -n "$CP_NS" -l ksquad.io/component=migrate --all-containers --tail=200 2>&1 || true
+  # Any pod that never reached Ready (CrashLoopBackOff, Pending, probe-failing):
+  # describe + current AND previous logs. The migrate hook is no longer the only
+  # way this lane wedges — once images pull, a control-plane Deployment can
+  # crash-loop (e.g. missing writable scratch / required config), and helm just
+  # reports "context deadline exceeded" with no cause.
+  echo "--- not-Ready pod(s): describe + logs (current + previous) ---"
+  for p in $(kubectl get pods -n "$CP_NS" -o json 2>/dev/null \
+      | jq -r '.items[] | select((.status.conditions // []) | any(.type=="Ready" and .status=="True") | not) | .metadata.name' 2>/dev/null); do
+    echo "===== POD $p ====="
+    kubectl describe pod "$p" -n "$CP_NS" 2>&1 | tail -45 || true
+    echo "----- $p logs (current) -----"
+    kubectl logs "$p" -n "$CP_NS" --all-containers --tail=120 2>&1 || true
+    echo "----- $p logs (previous) -----"
+    kubectl logs "$p" -n "$CP_NS" --all-containers --previous --tail=120 2>&1 || true
+  done
   echo "--- events ($CP_NS, most recent last) ---"
   kubectl get events -n "$CP_NS" --sort-by=.lastTimestamp 2>&1 | tail -40 || true
   echo "::endgroup::"
@@ -114,12 +129,21 @@ group "STEP 3 — helm install $CRDS_RELEASE then $RELEASE (published chart, DEF
 # helm --wait blocks on the pre-install/pre-upgrade ksquad-migrate hook Job:
 # if --migrate-only is rejected by the resolved apiserver image (the ISI-7277
 # failure mode), this install fails closed right here.
+#
+# namespace.create=false: the pre-install migrate hook runs in $CP_NS, so the
+# namespace must already exist when hooks fire — hence --create-namespace. But
+# the CP chart otherwise renders+OWNS Namespace/$CP_NS (namespace.create=true
+# default), which then collides with the imperatively-created one:
+#   Error: namespaces "k8squad-system" already exists
+# Drop the chart-owned Namespace and let --create-namespace provide the
+# (unowned) namespace for the hook + storage. Same pattern as test-crd-upgrade.sh.
 helm upgrade --install "$CRDS_RELEASE" "$CHART_REPO_NAME/k8squad-crds" \
   --namespace "$CRDS_NS" --create-namespace \
   --wait --timeout 5m \
   || fail "CRDs chart install failed (published chart=$CRDS_CHART_VERSION)"
 helm upgrade --install "$RELEASE" "$CHART_REPO_NAME/k8squad" \
   --namespace "$CP_NS" --create-namespace \
+  --set namespace.create=false \
   --set controlPlane.enabled=true \
   --set "controlPlane.database.dsn=$DSN" \
   --set "controlPlane.nats.persistence.storageClassName=$STORAGE_CLASS" \
