@@ -60,6 +60,8 @@ CVE-2026-28389
 CVE-2026-28390
 # CVE-2026-45447   expires:2026-12-22   justification:HIGH openssl PKCS7_verify use-after-free; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
 CVE-2026-45447
+# CVE-2026-136270  expires:2026-12-22   justification:HIGH glibc AT_SECURE privilege escalation; runtime-base-only (console distroless nodejs24-debian12:nonroot), libc6 2.36-9+deb12u13 (fix deb12u15) pending distroless rebuild — no package manager, unpatchable in-repo (re-verified 2026-12-14 ISI-8304: crane export of live :nonroot tag, base digest sha256:14d42e25, dpkg status.d still ships libc6 2.36-9+deb12u13) (ISI-8303)
+CVE-2026-136270
 
 # openssl DTLS info disclosure — originally fleet-wide alpine libcrypto3/libssl3 3.3.7-r1.
 # Re-verified 2026-10-29 (ISI-6822): the alpine:3.21 rolling tag now ships libcrypto3/libssl3
