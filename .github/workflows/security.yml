@@ -386,12 +386,12 @@ jobs:
         if: steps.guard.outputs.present == 'true' && matrix.language == 'javascript-typescript'
         with:
           node-version: 24
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: steps.guard.outputs.present == 'true'
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
-      - uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/autobuild@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: steps.guard.outputs.present == 'true' && matrix.language == 'go'
       # upload:false — SARIF upload to code scanning requires GitHub Advanced
       # Security, which is not enabled on this private repo (and cannot be
@@ -400,7 +400,7 @@ jobs:
       # runs; results are attached as workflow artifacts. To restore native
       # code-scanning alerts: enable Advanced Security under repo Settings →
       # Code security, then remove `upload: false` and the artifact step.
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: steps.guard.outputs.present == 'true'
         with:
           upload: false
