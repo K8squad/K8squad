@@ -32,4 +32,11 @@ paths = [
   '''(^|/)\.turbo/''',
   '''(^|/)vendor/''',
   '''(^|/)third_party/instrumentation-score/''',
+  # gitleaks' own control file: holds commit:path:rule:line fingerprints and
+  # false-positive descriptions, never a real credential. Scanning it as a secret
+  # source is self-referential — a fingerprint's hex or a quoted fixture value in a
+  # comment trips the scan on the very file that suppresses findings (and in the
+  # history scan, on the immutable commit that first added such a line). Exempt by
+  # path in every mode; it is a security control artifact, not source.
+  '''(^|/)\.gitleaksignore$''',
 ]
