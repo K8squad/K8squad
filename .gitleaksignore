@@ -1,0 +1,21 @@
+# gitleaks finding allowlist by fingerprint (L4 security gate — .github/workflows/security.yml A4).
+#
+# Each line is a `commit:path:ruleid:startline` fingerprint of a KNOWN FALSE POSITIVE in the
+# FULL git-history scan run on the weekly schedule. The working-tree (PR/push) scan already
+# passes for both: HEAD assembles the PEM markers by concatenation and carries an inline
+# gitleaks allow-directive on the custody test line. But the history scan replays the ORIGINAL
+# commits — where those remediations did not yet exist — so it still trips on the immutable
+# past. Fingerprints are the surgical fix: they suppress ONLY these two exact historical
+# findings and nothing else, so real-secret detection stays fully armed everywhere (consistent
+# with the "green means clean, not ran" invariant and the narrow-scope rule in .gitleaks.toml).
+#
+# NOTE: comments here deliberately do NOT quote the fixture values verbatim — the working-tree
+# scan reads this file too, and a literal key-shaped string in a comment is itself a finding.
+#
+# 1) pkg/scmwriteback/writeback_test.go: a literal RSA PRIVATE KEY PEM test block used to pin
+#    the body sanitizer. Throwaway fixture, never a credential. HEAD splits the BEGIN/END
+#    markers so the working-tree scan is clean.
+6cc1a55bbe0cd257e81d24d8c1baef16af164c84:pkg/scmwriteback/writeback_test.go:private-key:614
+# 2) pkg/coord/custody_match_chaos_test.go: the custodySigningKey HS256 test signing key, an
+#    obvious throwaway hex constant. HEAD carries an inline gitleaks allow-directive on the line.
+1c11d99ef08d06358a09a45cef1dadd3c904f131:pkg/coord/custody_match_chaos_test.go:generic-api-key:71
