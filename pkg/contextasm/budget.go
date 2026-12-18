@@ -178,7 +178,7 @@ func ApplyBudget(env *Envelope, b Budget, contextWindow int64, overheadTokens in
 	//    exceeds the window (after reserving the framing overhead).
 	var mustTokens int64
 	for _, el := range out.Elements {
-		if isMustInclude(el) {
+		if isNeverTruncated(el) {
 			mustTokens += EstimateTokens(el.Content)
 		}
 	}
@@ -227,6 +227,18 @@ func ApplyBudget(env *Envelope, b Budget, contextWindow int64, overheadTokens in
 		}
 	}
 	return out, nil
+}
+
+// isNeverTruncated is the full never-truncate reserve the 5.9 budgeter places
+// first and fails closed on: the authoritative must-include set (isMustInclude)
+// PLUS the owner-authored project-rules tier (ISI-8435 WS-C). Project rules are
+// TRUSTED directives, already HARD-bounded by rule count + per-rule length at
+// assembly (goldenpath.go), so they ride intact rather than being trimmed like
+// best-effort content — a silently-dropped rule is a silently-broken directive.
+// They are still COUNTED against the window here so the fail-closed math stays
+// honest: a task whose rules push it past the window fails loud, never silent.
+func isNeverTruncated(el Element) bool {
+	return isMustInclude(el) || el.Tier == TierProjectRules
 }
 
 // isMustInclude classifies the 5.9 never-truncate set: work item description,

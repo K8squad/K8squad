@@ -374,8 +374,18 @@ func (a *Assembler) Assemble(ctx context.Context, req AssembleRequest) (_ *Assem
 	if err != nil {
 		return nil, fmt.Errorf("contextasm: github details: %w", err)
 	}
+	// Owner-authored golden-path rules (ISI-8435 WS-C): resolved ONCE here per
+	// Run, keyed on the project uuid (the same scope recall uses). Current, never
+	// pinned — the rules are level-triggered governance (valid=current), not part
+	// of the deterministic-resume snapshot, so a resumed Run sees the project's
+	// rules as they stand, exactly like the GitHub mirror. Trust is the source's
+	// (provenance-established, server-side); the assembler never reads the body.
+	rules, err := a.gatherGoldenPathRules(ctx, req.TeamID, string(req.Project.UID))
+	if err != nil {
+		return nil, fmt.Errorf("contextasm: golden-path rules: %w", err)
+	}
 
-	env := a.buildEnvelope(req.RolePrompt, req.TeamRoster, req.Capabilities, wi, meta, recall, arts, gh, req.Run.Spec.Inputs)
+	env := a.buildEnvelope(req.RolePrompt, req.TeamRoster, req.Capabilities, wi, meta, rules, recall, arts, gh, req.Run.Spec.Inputs)
 
 	// Deterministic resume (AC3): when resuming, reuse the budget the snapshot
 	// pinned rather than re-resolving from the live Project/Agent. Combined
@@ -415,6 +425,7 @@ func (a *Assembler) Assemble(ctx context.Context, req AssembleRequest) (_ *Assem
 	// truncation, recall accounting, and pinned revisions. Sizes and ids only.
 	span.SetAttributes(
 		attribute.Int("ksquad.contextasm.elements.authoritative", stats.authoritative),
+		attribute.Int("ksquad.contextasm.elements.project_rules", stats.projectRules),
 		attribute.Int("ksquad.contextasm.elements.untrusted_recall", stats.untrustedRecall),
 		attribute.Int("ksquad.contextasm.elements.untrusted_external", stats.untrustedExternal),
 		attribute.Int64("ksquad.contextasm.tokens.work_item", budget.WorkItem),
@@ -539,6 +550,29 @@ func (a *Assembler) gatherGitHubDetails(ctx context.Context, projectRef, workIte
 	return gh, err
 }
 
+// gatherGoldenPathRules resolves the project's CURRENT owner-authored golden-path
+// rules (ISI-8435 WS-C) — ONCE per Run, here at assembly. It is an OPTIONAL
+// source capability: a Sources that does not implement GoldenPathSource (every
+// existing fake; an operator with no golden-path backing wired) leaves the
+// trusted project-rules tier empty, exactly like an unwired memory recall. The
+// rules are STRICTLY project-keyed — an empty project uuid resolves nothing
+// rather than reading squad-wide. Resolved rules arrive already trust-
+// established-from-provenance and project-scoped; the assembler bounds them
+// (count + per-rule length, goldenpath.go) before injecting as-is.
+func (a *Assembler) gatherGoldenPathRules(ctx context.Context, teamID, projectID string) ([]GoldenPathRule, error) {
+	src, ok := a.sources.(GoldenPathSource)
+	if !ok || projectID == "" {
+		return nil, nil // no golden-path backing wired, or no project scope — tier empty
+	}
+	ctx, span := startSourceSpan(ctx, "golden_path_rules", false)
+	rules, err := src.GoldenPathRules(ctx, teamID, projectID)
+	endSourceSpan(span, len(rules), err)
+	if err != nil {
+		return nil, err
+	}
+	return boundGoldenPathRules(rules), nil
+}
+
 func startSourceSpan(ctx context.Context, source string, pinned bool) (context.Context, trace.Span) {
 	return telemetry.Tracer().Start(ctx, "contextasm.source."+source, trace.WithAttributes(
 		attribute.String("code.namespace", "github.com/K8squad/K8squad/pkg/contextasm"),
@@ -563,6 +597,7 @@ func endSourceSpan(span trace.Span, resultCount int, err error) {
 // constant truncateMarker — it never emits content.
 type assembleStats struct {
 	authoritative     int
+	projectRules      int // ISI-8435: trusted owner-authored golden-path rules
 	untrustedRecall   int
 	untrustedExternal int
 	dropped           int      // elements fully dropped by the budgeter
@@ -576,6 +611,8 @@ func envelopeTelemetryStats(env *Envelope) assembleStats {
 		switch el.Tier {
 		case TierAuthoritative:
 			s.authoritative++
+		case TierProjectRules:
+			s.projectRules++
 		case TierUntrustedRecall:
 			s.untrustedRecall++
 		case TierUntrustedExternal:
@@ -594,7 +631,7 @@ func envelopeTelemetryStats(env *Envelope) assembleStats {
 
 // buildEnvelope tier-stamps the gathered facts (the ONLY envelope
 // construction path — server-side constants by source, F16).
-func (a *Assembler) buildEnvelope(rolePrompt, teamRoster, capabilities string, wi WorkItemFacts, meta ProjectMeta, recall []RecallDoc, arts []ArtifactLink, gh GitHubDetails, inputs map[string]string) *Envelope {
+func (a *Assembler) buildEnvelope(rolePrompt, teamRoster, capabilities string, wi WorkItemFacts, meta ProjectMeta, rules []GoldenPathRule, recall []RecallDoc, arts []ArtifactLink, gh GitHubDetails, inputs map[string]string) *Envelope {
 	b := newEnvelopeBuilder()
 
 	// — Role behavior prompt (ISI-5223): the dispatched agent's resolved Role
@@ -705,6 +742,21 @@ func (a *Assembler) buildEnvelope(rolePrompt, teamRoster, capabilities string, w
 				WrittenAt: m.WrittenAt,
 			})
 		}
+	}
+
+	// — Project rules (ISI-8435 WS-C): owner-authored golden-path directives,
+	//   resolved once per Run and already trust-established-from-provenance by the
+	//   source (ADR-0005). They ride a DEDICATED trusted tier, structurally fenced
+	//   from the untrusted recall below — a recalled note can never cross into this
+	//   block, and trust is NEVER read from the rule body (F16 inverted: the SOURCE
+	//   earns the trust, the content is still just data). Bounded (count +
+	//   per-rule length) before it reaches here. —
+	for _, r := range rules {
+		b.addProjectRule("rule", r.Content, Provenance{
+			Source:    "goldenPath",
+			Author:    r.Author,
+			WrittenAt: r.WrittenAt,
+		})
 	}
 
 	// — Untrusted-recall: memory (§7.3 shape, reference never commands) —

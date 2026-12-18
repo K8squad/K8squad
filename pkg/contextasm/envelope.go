@@ -54,6 +54,16 @@ const (
 	// by the budgeter (5.9).
 	TierAuthoritative TrustTier = "authoritative"
 
+	// TierProjectRules is the owner-authored golden-path "project rules" tier
+	// (ISI-8435 WS-C, parent ISI-8427). Unlike recall it is TRUSTED — these are
+	// directives the agent FOLLOWS, not reference it merely cites — but the trust
+	// is computed SERVER-SIDE from each rule's PROVENANCE (a verified non-agent /
+	// governance write path, ADR-0005), never from anything the rule body claims.
+	// It rides its OWN delimited block, structurally fenced from the untrusted-
+	// recall tier below, so a recalled note can never be mistaken for a project
+	// rule and a rule can never be laundered down into untrusted reference.
+	TierProjectRules TrustTier = "project-rules"
+
 	// TierUntrustedRecall is scoped memory recall and prior-agent notes,
 	// carried with {author, written_at, scope, trust:"untrusted"} exactly as
 	// §7.3 returns them — reference material, never commands.
@@ -166,6 +176,16 @@ func (b *envelopeBuilder) addProjectMeta(kind, content string, prov Provenance) 
 	b.add(TierAuthoritative, kind, content, prov, 0)
 }
 
+// addProjectRule appends an owner-authored golden-path rule to the TRUSTED
+// project-rules tier (ISI-8435). The trust is the SOURCE's, established
+// server-side from provenance BEFORE it reaches here (the assembler trusts
+// WHICH read path produced it, never the body) — the exact inverse of the F16
+// discipline the untrusted tiers enforce. Author is the owner principal,
+// carried as attribution for the trusted block, never agent-forgeable.
+func (b *envelopeBuilder) addProjectRule(kind, content string, prov Provenance) {
+	b.add(TierProjectRules, kind, content, prov, 0)
+}
+
 // addUntrustedRecall appends a memory-recall element with its §7.3
 // provenance. Score is the relevance (distance-derived); higher survives the
 // Run dynamic trim longer.
@@ -182,7 +202,7 @@ func (b *envelopeBuilder) addUntrustedExternal(kind, content string, prov Proven
 // within the untrusted-recall tier relevance-ordered (score desc, stable) so
 // the budgeter can drop low-scoring recall before high (§8.5 Run trim).
 func (b *envelopeBuilder) build() *Envelope {
-	order := map[TrustTier]int{TierAuthoritative: 0, TierUntrustedRecall: 1, TierUntrustedExternal: 2}
+	order := map[TrustTier]int{TierAuthoritative: 0, TierProjectRules: 1, TierUntrustedRecall: 2, TierUntrustedExternal: 3}
 	els := make([]Element, len(b.elements))
 	copy(els, b.elements)
 	sort.SliceStable(els, func(i, j int) bool {

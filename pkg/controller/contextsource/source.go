@@ -68,6 +68,21 @@ type MemoryRecaller interface {
 	ScopedRecallByIDs(ctx context.Context, teamID string, projectID *string, ids []string) ([]memory.RecallHit, error)
 }
 
+// GoldenPathResolver resolves a project's CURRENT owner-authored golden-path
+// rules for the TRUSTED project-rules tier (ISI-8435 WS-C, parent ISI-8427). It
+// is the control-plane read that computes TRUST SERVER-SIDE from each rule's
+// PROVENANCE — a verified non-agent / governance write path (ADR-0005, WS-A
+// linter type + WS-B write-fence) — NEVER from the rule body. Agent- and
+// telemetry-authored linters stay untrusted and MUST NOT be returned here.
+// Implementations MUST return only rules that are (a) STRICTLY scoped to
+// projectID, (b) valid=current (not superseded / invalidated), and (c)
+// trust-established-from-provenance. Kept an interface (like MemoryRecaller) so
+// the operator can leave it nil — the trusted tier is simply empty — without a
+// build dependency on the golden-path store.
+type GoldenPathResolver interface {
+	GoldenPathRules(ctx context.Context, teamID, projectID string) ([]contextasm.GoldenPathRule, error)
+}
+
 // Deps is the operator-side dependency bundle the reconciler and dispatcher
 // share to build a per-Run assembler. It is constructed once at operator
 // startup; For(namespace) yields an assembler whose Sources resolve the
@@ -80,6 +95,10 @@ type Deps struct {
 	// Memory is the §6.6 recall service (pinned arm). Optional — nil leaves
 	// the untrusted-recall tier empty.
 	Memory MemoryRecaller
+	// GoldenPath resolves owner-authored golden-path rules for the TRUSTED
+	// project-rules tier (ISI-8435 WS-C). Optional — nil leaves the trusted tier
+	// empty, the same tolerance as a nil Memory.
+	GoldenPath GoldenPathResolver
 	// TopK bounds fresh recall; <=0 defaults inside the assembler.
 	TopK int
 }
@@ -90,10 +109,11 @@ type Deps struct {
 // so their assemblies share one gather implementation.
 func (d Deps) For(namespace string) *contextasm.Assembler {
 	return contextasm.NewAssembler(&Source{
-		db:        d.DB,
-		client:    d.Client,
-		namespace: namespace,
-		memory:    d.Memory,
+		db:         d.DB,
+		client:     d.Client,
+		namespace:  namespace,
+		memory:     d.Memory,
+		goldenPath: d.GoldenPath,
 	}, d.TopK)
 }
 
@@ -101,13 +121,19 @@ func (d Deps) For(namespace string) *contextasm.Assembler {
 // (for the Project CRD read); the coordination reads are namespace-agnostic
 // (opaque coord ids, ADR-001).
 type Source struct {
-	db        *sql.DB
-	client    client.Client
-	namespace string
-	memory    MemoryRecaller
+	db         *sql.DB
+	client     client.Client
+	namespace  string
+	memory     MemoryRecaller
+	goldenPath GoldenPathResolver
 }
 
 var _ contextasm.Sources = (*Source)(nil)
+
+// Source satisfies the OPTIONAL golden-path capability the assembler
+// type-asserts (ISI-8435): wiring it is additive, and a nil resolver keeps the
+// trusted project-rules tier empty rather than breaking the Sources contract.
+var _ contextasm.GoldenPathSource = (*Source)(nil)
 
 // WorkItem reads the work item's title+body+comment history from the coord
 // store. rev pins the exact work-item revision (the row's updated_at rendered
@@ -473,6 +499,23 @@ func (s *Source) MemoryRecall(ctx context.Context, teamID string, projectID stri
 		})
 	}
 	return out, nil
+}
+
+// GoldenPathRules serves the assembler's OPTIONAL golden-path capability
+// (contextasm.GoldenPathSource): the project's current owner-authored rules,
+// injected as the TRUSTED project-rules tier (ISI-8435 WS-C). TRUST,
+// project-scoping and valid=current are the resolver's SERVER-SIDE contract
+// (ADR-0005 — provenance, never content); this gather adds only the STRICT
+// project-key guard (an empty project resolves no rules rather than a squad-wide
+// read) and the nil-resolver tolerance (tier empty, like a nil Memory). The
+// assembler re-bounds count + per-rule length on top (defense in depth). This is
+// resolved ONCE per Run at assembly — the dispatched agent sees the same rules
+// across every tool call without a per-fetch re-read.
+func (s *Source) GoldenPathRules(ctx context.Context, teamID, projectID string) ([]contextasm.GoldenPathRule, error) {
+	if s.goldenPath == nil || projectID == "" {
+		return nil, nil
+	}
+	return s.goldenPath.GoldenPathRules(ctx, teamID, projectID)
 }
 
 // Artifacts lists the Run's linked artifacts from coord.artifact (uri +
