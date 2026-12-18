@@ -5064,6 +5064,132 @@ a:hover {
   color: var(--status-blocked);
 }
 
+/* ── Agent rules / Golden path (ISI-8436). Ordered trusted-governance ruleset;
+   reuses the settings status hues so it clears AA in dark + light themes. ── */
+.settings__golden-meter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 12px 0 4px;
+}
+.settings__golden-count {
+  font-size: 0.82rem;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.settings__golden-count--warn {
+  color: var(--status-paused);
+  font-weight: 600;
+}
+.settings__golden-bar {
+  position: relative;
+  flex: 1 1 120px;
+  height: 6px;
+  min-width: 80px;
+  border-radius: 999px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.settings__golden-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--status-running);
+  transition: width 120ms ease;
+}
+.settings__golden-bar-fill--warn {
+  background: var(--status-paused);
+}
+.settings__golden-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.settings__golden-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: var(--raised);
+}
+.settings__golden-row--off {
+  opacity: 0.7;
+}
+.settings__golden-handle {
+  cursor: grab;
+  color: var(--text-2);
+  user-select: none;
+}
+.settings__golden-order {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--status-running) 16%, transparent);
+  color: var(--status-running);
+}
+.settings__golden-order--off {
+  background: var(--raised);
+  color: var(--text-2);
+}
+.settings__golden-text {
+  flex: 1 1 200px;
+  min-width: 120px;
+  word-break: break-word;
+}
+.settings__golden-text--off {
+  font-style: italic;
+  color: var(--text-2);
+}
+.settings__golden-rowcount {
+  white-space: nowrap;
+}
+.settings__golden-reorder {
+  display: inline-flex;
+  gap: 4px;
+}
+.settings__golden-toggle {
+  margin: 0;
+}
+.settings__golden-confirm {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.settings__golden-editor {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--status-running) 30%, var(--border));
+  border-radius: var(--radius-chip);
+  background: color-mix(in srgb, var(--status-running) 5%, transparent);
+  display: grid;
+  gap: 10px;
+}
+.settings__golden-editcount--warn {
+  color: var(--status-paused);
+}
+.settings__golden-editcount--bad {
+  color: var(--status-blocked);
+  font-weight: 600;
+}
+.settings__golden-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
 /* Connection-health rail — status-coloured re-projection of the S1 payload. */
 .settings__health-list {
   display: grid;

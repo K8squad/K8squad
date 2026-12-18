@@ -39,9 +39,15 @@ import {
   credentialStatusLabel,
   fetchProjectDetail,
   fetchProjectSettings,
+  goldenPathAtCeiling,
+  goldenPathCounterTone,
+  goldenPathLimits,
+  goldenPathRuleError,
+  moveGoldenPathRule,
   putProject,
   testRepoAuth,
   SCM_PAT_SECRET_KEY,
+  type GoldenPathRule,
   type ProjectSettings,
   type ProjectSettingsState,
   type RepoAuthTestResult,
@@ -57,6 +63,7 @@ const SECTIONS = [
   { id: "access", label: "Access & credentials" },
   { id: "sync", label: "Sync" },
   { id: "docs", label: "Docs & conventions" },
+  { id: "golden-path", label: "Agent rules" },
 ] as const;
 
 /** Parse the compose error body ({error?, fields?}) into a single verbatim line
@@ -698,6 +705,17 @@ function RepositoryAndCredentials({
           buildProjectPutBody, which round-trips repo/sync/goals/egress untouched.
           GUARDRAIL: this card never reads or writes repo auth / secret refs. ── */}
       <DocsCard data={data} projectId={projectId} onReload={onReload} />
+
+      {/* ── Agent rules / Golden path (ISI-8436, parent ISI-8427): an ordered
+          list of owner-authored rules the agents treat as TRUSTED governance
+          (unlike Docs & conventions, which they merely weigh). Editors manage
+          the list; non-editors see it read-only. There is NO agent-authoring
+          path in any state — rules are written only through this human path and
+          the agent memory-write tool rejects type:"golden_path" by construction
+          (WS-B). The write is a full-spec compose PUT via buildProjectPutBody
+          with a goldenPath overlay, so repo/sync/goals/egress/docs round-trip
+          untouched. ── */}
+      <GoldenPathCard data={data} projectId={projectId} onReload={onReload} />
     </>
   );
 }
@@ -1160,6 +1178,514 @@ function DocsCard({
           ) : null}
         </div>
       </form>
+    </section>
+  );
+}
+
+/** A stable id for a newly-authored rule (MemKeys `fact.subject`). Prefers
+ *  crypto.randomUUID; falls back where it's unavailable (older jsdom). */
+function newRuleId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+    return crypto.randomUUID();
+  return `rule-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+type RuleEditor = {
+  mode: "add" | "edit";
+  /** Index being edited; null for a brand-new rule. */
+  index: number | null;
+  text: string;
+  enabled: boolean;
+};
+
+// ── ISI-8436 (parent ISI-8427): GoldenPathCard — manage the ordered, owner-
+// authored "golden path" ruleset the agents treat as TRUSTED governance. The
+// card teaches the trusted-vs-untrusted distinction in every state (a Trusted
+// chip + an owner-only guardrail note), surfaces the bounded-injection caps
+// (count meter + per-rule counter, mirroring WS-A/WS-B's enforced constants),
+// and exposes NO agent-authoring affordance anywhere — "read-only" means a human
+// viewer without write-tier, never an agent. Local edits (add/edit/remove/
+// reorder/toggle) mutate a working copy; the card-level Save persists the whole
+// list through the human-authenticated compose PUT (buildProjectPutBody with a
+// goldenPath overlay), which the server projects into MemKeys golden_path facts.
+function GoldenPathCard({
+  data,
+  projectId,
+  onReload,
+}: {
+  data: ProjectSettings;
+  projectId: string;
+  onReload: () => Promise<void>;
+}) {
+  const { canEdit } = data;
+  const limits = useMemo(() => goldenPathLimits(data), [data]);
+  const initial = useMemo<GoldenPathRule[]>(
+    () => data.goldenPath ?? [],
+    [data.goldenPath],
+  );
+
+  const [rules, setRules] = useState<GoldenPathRule[]>(initial);
+  const [editor, setEditor] = useState<RuleEditor | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<Msg | null>(null);
+  const [announce, setAnnounce] = useState("");
+
+  const dirty = useMemo(
+    () => JSON.stringify(rules) !== JSON.stringify(initial),
+    [rules, initial],
+  );
+  const atCeiling = goldenPathAtCeiling(rules, limits);
+  const editorError = editor
+    ? goldenPathRuleError(editor.text, limits.maxLen)
+    : null;
+
+  const startAdd = useCallback(() => {
+    setConfirmRemove(null);
+    setEditor({ mode: "add", index: null, text: "", enabled: true });
+  }, []);
+  const startEdit = useCallback(
+    (i: number) => {
+      setConfirmRemove(null);
+      setEditor({
+        mode: "edit",
+        index: i,
+        text: rules[i].text,
+        enabled: rules[i].enabled,
+      });
+    },
+    [rules],
+  );
+  const cancelEditor = useCallback(() => setEditor(null), []);
+
+  const saveEditorRule = useCallback(() => {
+    setEditor((ed) => {
+      if (!ed) return null;
+      if (goldenPathRuleError(ed.text, limits.maxLen)) return ed; // keep open
+      const rule: GoldenPathRule = {
+        id:
+          ed.mode === "edit" && ed.index !== null
+            ? rules[ed.index].id
+            : newRuleId(),
+        text: ed.text.trim(),
+        enabled: ed.enabled,
+      };
+      setRules((prev) =>
+        ed.mode === "edit" && ed.index !== null
+          ? prev.map((r, i) => (i === ed.index ? rule : r))
+          : [...prev, rule],
+      );
+      return null;
+    });
+  }, [limits.maxLen, rules]);
+
+  const toggleRule = useCallback((i: number) => {
+    setRules((prev) =>
+      prev.map((r, idx) => (idx === i ? { ...r, enabled: !r.enabled } : r)),
+    );
+  }, []);
+  const removeRule = useCallback((i: number) => {
+    setRules((prev) => prev.filter((_, idx) => idx !== i));
+    setConfirmRemove(null);
+  }, []);
+  const move = useCallback((i: number, dir: -1 | 1) => {
+    setRules((prev) => {
+      const next = moveGoldenPathRule(prev, i, dir);
+      if (next !== prev)
+        setAnnounce(`Moved rule ${i + 1} to position ${i + 1 + dir}.`);
+      return next;
+    });
+  }, []);
+
+  const onSave = useCallback(async () => {
+    setMsg(null);
+    setBusy(true);
+    try {
+      const detail = await fetchProjectDetail(projectId);
+      if (!detail) {
+        setMsg({
+          tone: "bad",
+          text: "Couldn't read the current project to save — try again.",
+        });
+        return;
+      }
+      const body = buildProjectPutBody(detail, {
+        // Round-trip the authoritative repo URL (never an unsaved repo-form edit).
+        repoUrl: detail.repo.url,
+        goldenPath: rules,
+      });
+      const res = await putProject(projectId, body);
+      if (res.ok) {
+        setMsg({ tone: "ok", text: "Agent rules saved." });
+        await onReload();
+      } else {
+        setMsg({ tone: "bad", text: await composeErrorText(res) });
+      }
+    } catch {
+      setMsg({
+        tone: "bad",
+        text: "The compose endpoint is unreachable — try again.",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }, [projectId, rules, onReload]);
+
+  const trustedChip = (
+    <span
+      className="settings__chip settings__chip--ok"
+      data-testid="golden-path-trusted-chip"
+    >
+      🛡 Trusted · owner-authored
+    </span>
+  );
+  const lead = (
+    <p className="muted settings__note">
+      An ordered list of rules your agents follow. Unlike Docs &amp; conventions
+      (context the agent weighs), the golden path is injected as trusted
+      instructions — the agents treat it as governance to obey.
+    </p>
+  );
+  const guardrail = (
+    <p
+      className="muted settings__note"
+      data-testid="golden-path-guardrail"
+      role="note"
+    >
+      🔒 Owner-authored only. Agents can read these rules but can never add,
+      edit, disable, or reorder them — the write path is fenced to project
+      owners.
+    </p>
+  );
+
+  // ── Read-only viewer (no write-tier). Human viewer, never an agent. ──
+  if (!canEdit) {
+    const roRules = initial;
+    return (
+      <section
+        id="settings-golden-path"
+        className="card settings__card"
+        data-testid="settings-golden-path-panel"
+      >
+        <div className="settings__card-head">
+          <h2 className="settings__card-title">Agent rules</h2>
+          {trustedChip}
+        </div>
+        {lead}
+        <p
+          className="muted settings__note"
+          data-testid="golden-path-readonly"
+          role="note"
+        >
+          Only project owners with write access can edit the golden path. Agents
+          never can.
+        </p>
+        {roRules.length === 0 ? (
+          <EmptyState
+            testId="golden-path-empty"
+            title="No rules yet"
+            why="No agent rules have been defined for this project."
+          />
+        ) : (
+          <ol className="settings__golden-list" data-testid="golden-path-list">
+            {roRules.map((r, i) => (
+              <li
+                key={r.id}
+                className={`settings__golden-row${r.enabled ? "" : " settings__golden-row--off"}`}
+                data-testid={`golden-path-rule-${i}`}
+              >
+                <span className="settings__golden-order" aria-hidden="true">
+                  {i + 1}
+                </span>
+                <span className="settings__golden-text">{r.text}</span>
+                <span className="settings__chip settings__chip--muted">
+                  {r.enabled ? "On" : "Off"}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+    );
+  }
+
+  // ── Editable (write-tier). ──
+  const showEmpty = rules.length === 0 && !editor;
+  const countFraction =
+    limits.maxRules > 0 ? rules.length / limits.maxRules : 0;
+  const editorLen = editor?.text.length ?? 0;
+  const editorTone = goldenPathCounterTone(editorLen, limits.maxLen);
+
+  return (
+    <section
+      id="settings-golden-path"
+      className="card settings__card"
+      data-testid="settings-golden-path-panel"
+    >
+      <div className="settings__card-head">
+        <h2 className="settings__card-title">Agent rules</h2>
+        {trustedChip}
+      </div>
+      {lead}
+      {guardrail}
+
+      {/* Count meter + per-rule length hint (mirrors WS-A/WS-B caps). */}
+      <div className="settings__golden-meter">
+        <span
+          className={`settings__golden-count${atCeiling ? " settings__golden-count--warn" : ""}`}
+          data-testid="golden-path-count"
+        >
+          {rules.length} of {limits.maxRules} rules
+        </span>
+        <span className="settings__golden-bar" aria-hidden="true">
+          <span
+            className={`settings__golden-bar-fill${atCeiling ? " settings__golden-bar-fill--warn" : ""}`}
+            style={{
+              width: `${Math.min(100, Math.round(countFraction * 100))}%`,
+            }}
+          />
+        </span>
+        <span className="muted settings__hint">
+          up to {limits.maxLen} chars each
+        </span>
+      </div>
+
+      {showEmpty ? (
+        <EmptyState
+          testId="golden-path-empty"
+          title="No rules yet"
+          why="Define the rules your agents must follow in this project. They're injected as trusted instructions on every run."
+          ctaLabel="+ Add your first rule"
+          onCta={startAdd}
+        />
+      ) : (
+        <ol className="settings__golden-list" data-testid="golden-path-list">
+          {rules.map((r, i) => (
+            <li
+              key={r.id}
+              className={`settings__golden-row${r.enabled ? "" : " settings__golden-row--off"}`}
+              data-testid={`golden-path-rule-${i}`}
+            >
+              <span
+                className="settings__golden-handle"
+                aria-hidden="true"
+                title="Drag to reorder (or use Move up / Move down)"
+              >
+                ⠿
+              </span>
+              <span
+                className={`settings__golden-order${r.enabled ? "" : " settings__golden-order--off"}`}
+                aria-hidden="true"
+              >
+                {i + 1}
+              </span>
+              <span
+                className={`settings__golden-text${r.enabled ? "" : " settings__golden-text--off"}`}
+              >
+                {r.text}
+              </span>
+              <span
+                className="muted settings__hint settings__golden-rowcount"
+                data-testid={`golden-path-rulecount-${i}`}
+              >
+                {r.text.length}/{limits.maxLen}
+              </span>
+              <div className="settings__golden-reorder">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => move(i, -1)}
+                  disabled={i === 0}
+                  aria-label={`Move rule ${i + 1} up`}
+                  data-testid={`golden-path-up-${i}`}
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => move(i, 1)}
+                  disabled={i === rules.length - 1}
+                  aria-label={`Move rule ${i + 1} down`}
+                  data-testid={`golden-path-down-${i}`}
+                >
+                  ↓
+                </button>
+              </div>
+              <label className="settings__toggle settings__golden-toggle">
+                <input
+                  type="checkbox"
+                  checked={r.enabled}
+                  onChange={() => toggleRule(i)}
+                  aria-label={`Rule ${i + 1} enabled`}
+                  data-testid={`golden-path-toggle-${i}`}
+                />
+                <span>{r.enabled ? "On" : "Off"}</span>
+              </label>
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => startEdit(i)}
+                data-testid={`golden-path-edit-${i}`}
+              >
+                Edit
+              </button>
+              {confirmRemove === i ? (
+                <span
+                  className="settings__golden-confirm"
+                  data-testid={`golden-path-confirm-${i}`}
+                >
+                  <button
+                    type="button"
+                    className="btn btn--ghost settings__msg--bad"
+                    onClick={() => removeRule(i)}
+                    data-testid={`golden-path-remove-confirm-${i}`}
+                  >
+                    Confirm remove
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    onClick={() => setConfirmRemove(null)}
+                  >
+                    Cancel
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => setConfirmRemove(i)}
+                  aria-label={`Remove rule ${i + 1}`}
+                  data-testid={`golden-path-remove-${i}`}
+                >
+                  Remove
+                </button>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {/* Inline add/edit editor (one editor for both). */}
+      {editor ? (
+        <div
+          className="settings__golden-editor"
+          data-testid="golden-path-editor"
+        >
+          <label className="settings__field">
+            <span>{editor.mode === "add" ? "New rule" : "Edit rule"}</span>
+            <textarea
+              rows={3}
+              value={editor.text}
+              onChange={(e) =>
+                setEditor((ed) => (ed ? { ...ed, text: e.target.value } : ed))
+              }
+              placeholder="e.g. Always run the full test suite before opening a PR."
+              data-testid="golden-path-editor-input"
+            />
+            <span
+              className={`settings__hint settings__golden-editcount settings__golden-editcount--${editorTone}`}
+              data-testid="golden-path-editor-count"
+            >
+              {editorLen}/{limits.maxLen}
+            </span>
+          </label>
+          <label className="settings__toggle">
+            <input
+              type="checkbox"
+              checked={editor.enabled}
+              onChange={(e) =>
+                setEditor((ed) =>
+                  ed ? { ...ed, enabled: e.target.checked } : ed,
+                )
+              }
+              data-testid="golden-path-editor-enabled"
+            />
+            <span>Enabled</span>
+          </label>
+          {editorError ? (
+            <p
+              className="settings__msg settings__msg--bad"
+              data-testid="golden-path-editor-error"
+              role="status"
+            >
+              {editorError}
+            </p>
+          ) : null}
+          <div className="settings__actions">
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={saveEditorRule}
+              disabled={editorError !== null}
+              data-testid="golden-path-editor-save"
+            >
+              Save rule
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={cancelEditor}
+              data-testid="golden-path-editor-cancel"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Footer: add + persist. */}
+      {!showEmpty ? (
+        <div className="settings__golden-footer">
+          <button
+            type="button"
+            className="btn btn--ghost"
+            onClick={startAdd}
+            disabled={atCeiling || editor !== null}
+            data-testid="golden-path-add"
+          >
+            + Add rule
+          </button>
+          <p className="muted settings__note">
+            {atCeiling
+              ? `Maximum ${limits.maxRules} rules reached — remove or disable one to add another.`
+              : "Drag the handle to reorder · order is the order agents read them."}
+          </p>
+        </div>
+      ) : null}
+
+      <div className="settings__actions">
+        <button
+          type="button"
+          className="btn btn--primary"
+          onClick={() => void onSave()}
+          disabled={busy || !dirty || editor !== null}
+          data-testid="golden-path-save"
+        >
+          {busy ? "Saving…" : "Save agent rules"}
+        </button>
+        {dirty && editor === null ? (
+          <span
+            className="muted settings__hint"
+            data-testid="golden-path-dirty"
+          >
+            Unsaved changes
+          </span>
+        ) : null}
+        {msg ? (
+          <span
+            className={`settings__msg settings__msg--${msg.tone}`}
+            data-testid="golden-path-msg"
+            role="status"
+          >
+            {msg.text}
+          </span>
+        ) : null}
+      </div>
+      <span className="sr-only" role="status" aria-live="polite">
+        {announce}
+      </span>
     </section>
   );
 }
