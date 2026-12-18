@@ -86,7 +86,45 @@ type ProjectSettings struct {
 	// spec text — surfacing them here does not weaken the no-token invariant (AC2).
 	Conventions string   `json:"conventions,omitempty"`
 	ArchDocRefs []string `json:"archDocRefs,omitempty"`
-	CanEdit     bool     `json:"canEdit"`
+	// GoldenPath is the read projection of the owner-authored golden-path ruleset
+	// (ISI-8434, parent ISI-8427) — the current rules the Settings "Agent rules"
+	// card renders. It is a mirror of spec.goldenPath; the control plane projects
+	// these into trusted MemKeys golden_path facts server-side, and the agent
+	// write path can NEVER populate it (anti-forgery). Absent ⇒ no rules authored.
+	GoldenPath []GoldenPathRuleView `json:"goldenPath,omitempty"`
+	// GoldenPathLimits surfaces the ENFORCED caps so the card mirrors them for
+	// pre-submit feedback rather than inventing its own. Always populated.
+	GoldenPathLimits GoldenPathLimitsView `json:"goldenPathLimits"`
+	CanEdit          bool                 `json:"canEdit"`
+}
+
+// GoldenPathRuleView is the read-projection shape of a golden-path rule. Unlike
+// the CRD GoldenPathRule (whose Enabled is omitempty), Enabled is ALWAYS emitted
+// so the card can render a disabled rule's state honestly.
+type GoldenPathRuleView struct {
+	ID      string `json:"id"`
+	Text    string `json:"text"`
+	Enabled bool   `json:"enabled"`
+}
+
+// GoldenPathLimitsView mirrors the server-owned caps (GoldenPathMaxRules /
+// GoldenPathMaxRuleLen) into the projection.
+type GoldenPathLimitsView struct {
+	MaxRules int `json:"maxRules"`
+	MaxLen   int `json:"maxLen"`
+}
+
+// projectGoldenPath maps spec.goldenPath into the read-projection view, always
+// emitting Enabled. Nil spec ⇒ nil view (the card renders its empty state).
+func projectGoldenPath(rules []ksquadv1.GoldenPathRule) []GoldenPathRuleView {
+	if len(rules) == 0 {
+		return nil
+	}
+	out := make([]GoldenPathRuleView, 0, len(rules))
+	for _, r := range rules {
+		out = append(out, GoldenPathRuleView{ID: r.ID, Text: r.Text, Enabled: r.Enabled})
+	}
+	return out
 }
 
 // ProjectSettingsService is the S1 read model. It shares the dashboard's reader
@@ -132,12 +170,14 @@ func (s *ProjectSettingsService) Settings(ctx context.Context, auth discussion.A
 	}
 
 	out := ProjectSettings{
-		Project:     ProjectRef{Name: name, Namespace: ns},
-		Repo:        projectRepoSettings(&project.Spec.Repo),
-		Auth:        projectAuthSettings(&project.Spec.Repo),
-		Conventions: project.Spec.Conventions,
-		ArchDocRefs: project.Spec.ArchDocRefs,
-		CanEdit:     canWriteProject(ctx, s.roles, auth, name),
+		Project:          ProjectRef{Name: name, Namespace: ns},
+		Repo:             projectRepoSettings(&project.Spec.Repo),
+		Auth:             projectAuthSettings(&project.Spec.Repo),
+		Conventions:      project.Spec.Conventions,
+		ArchDocRefs:      project.Spec.ArchDocRefs,
+		GoldenPath:       projectGoldenPath(project.Spec.GoldenPath),
+		GoldenPathLimits: GoldenPathLimitsView{MaxRules: GoldenPathMaxRules, MaxLen: GoldenPathMaxRuleLen},
+		CanEdit:          canWriteProject(ctx, s.roles, auth, name),
 	}
 
 	// Last-test tri-state (AC3): the repo test-connection result is cached on the

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -317,6 +318,89 @@ func TestComposeProjectDocs(t *testing.T) {
 	}
 	if len(got.Spec.ArchDocRefs) != 2 || got.Spec.ArchDocRefs[0] != "docs/architecture.md" {
 		t.Fatalf("archDocRefs not mapped: %+v", got.Spec.ArchDocRefs)
+	}
+}
+
+// ── golden-path ruleset maps onto spec + enforces caps (ISI-8434) ────────────
+
+// TestComposeProjectGoldenPath — the owner-authored ruleset rides the compose
+// wire onto spec.GoldenPath (the "Agent rules" card write), in order, with each
+// rule's text trimmed and the id/enabled preserved.
+func TestComposeProjectGoldenPath(t *testing.T) {
+	svc, _ := newComposeFixture(t, grant("alice", "widget", auth.ProjectRoleMaintainer))
+	req := validProject("widget")
+	req.GoldenPath = []ksquadv1.GoldenPathRule{
+		{ID: "r1", Text: "  always run gofmt  ", Enabled: true},
+		{ID: "r2", Text: "no secrets in logs", Enabled: false},
+	}
+	w := do(svc.handleProject(true), http.MethodPost, "/api/projects",
+		caller("alice", teamUID, false), req, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("want 201, got %d: %s", w.Code, w.Body.String())
+	}
+	var got ksquadv1.Project
+	if err := svc.applier.Get(context.Background(), client.ObjectKey{Namespace: teamNS, Name: "widget"}, &got); err != nil {
+		t.Fatalf("project not applied: %v", err)
+	}
+	if len(got.Spec.GoldenPath) != 2 {
+		t.Fatalf("goldenPath not mapped: %+v", got.Spec.GoldenPath)
+	}
+	if got.Spec.GoldenPath[0].ID != "r1" || got.Spec.GoldenPath[0].Text != "always run gofmt" || !got.Spec.GoldenPath[0].Enabled {
+		t.Fatalf("rule[0] not mapped/trimmed: %+v", got.Spec.GoldenPath[0])
+	}
+	if got.Spec.GoldenPath[1].Enabled {
+		t.Fatalf("rule[1] disabled flag not preserved: %+v", got.Spec.GoldenPath[1])
+	}
+}
+
+// TestComposeProjectGoldenPathCaps — the server owns the enforced caps: a rule
+// over GoldenPathMaxRuleLen, a missing id, a duplicate id, and a count over
+// GoldenPathMaxRules are each field-level 422s (never a partial apply).
+func TestComposeProjectGoldenPathCaps(t *testing.T) {
+	svc, prov := newComposeFixture(t, grant("alice", "widget", auth.ProjectRoleMaintainer))
+
+	// Over-length rule text.
+	over := validProject("widget")
+	over.GoldenPath = []ksquadv1.GoldenPathRule{{ID: "r1", Text: strings.Repeat("x", GoldenPathMaxRuleLen+1), Enabled: true}}
+	if w := do(svc.handleProject(true), http.MethodPost, "/api/projects",
+		caller("alice", teamUID, false), over, nil); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("over-length rule want 422, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Missing id.
+	noID := validProject("widget")
+	noID.GoldenPath = []ksquadv1.GoldenPathRule{{ID: "  ", Text: "a rule", Enabled: true}}
+	if w := do(svc.handleProject(true), http.MethodPost, "/api/projects",
+		caller("alice", teamUID, false), noID, nil); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("missing id want 422, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Duplicate id.
+	dup := validProject("widget")
+	dup.GoldenPath = []ksquadv1.GoldenPathRule{{ID: "r1", Text: "a", Enabled: true}, {ID: "r1", Text: "b", Enabled: true}}
+	if w := do(svc.handleProject(true), http.MethodPost, "/api/projects",
+		caller("alice", teamUID, false), dup, nil); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("duplicate id want 422, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Over the count cap.
+	many := validProject("widget")
+	for i := 0; i <= GoldenPathMaxRules; i++ {
+		many.GoldenPath = append(many.GoldenPath, ksquadv1.GoldenPathRule{ID: fmt.Sprintf("r%d", i), Text: "x", Enabled: true})
+	}
+	if w := do(svc.handleProject(true), http.MethodPost, "/api/projects",
+		caller("alice", teamUID, false), many, nil); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("over-count want 422, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// None of the invalid requests created a CR.
+	var got ksquadv1.ProjectList
+	_ = svc.applier.List(context.Background(), &got, client.InNamespace(teamNS))
+	if len(got.Items) != 0 {
+		t.Fatalf("invalid golden-path requests must not create a CR, found %d", len(got.Items))
+	}
+	if len(*prov) != 0 {
+		t.Fatalf("invalid requests must not provenance an apply: %+v", *prov)
 	}
 }
 

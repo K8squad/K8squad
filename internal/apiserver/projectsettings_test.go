@@ -143,6 +143,70 @@ func TestSettingsProjectionDocs(t *testing.T) {
 	}
 }
 
+// TestSettingsProjectionGoldenPath — the owner-authored golden-path ruleset
+// (ISI-8434) surfaces in the projection in order, with Enabled always emitted
+// (even for a disabled rule), and the server-owned caps mirrored so the "Agent
+// rules" card can render + round-trip them.
+func TestSettingsProjectionGoldenPath(t *testing.T) {
+	teamID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	p := settingsProject("squad-a", "web", "https://github.com/acme/web", "main", "", nil)
+	p.Spec.GoldenPath = []ksquadv1.GoldenPathRule{
+		{ID: "r1", Text: "always run gofmt", Enabled: true},
+		{ID: "r2", Text: "no secrets in logs", Enabled: false},
+	}
+	reader := newDashboardClient(t,
+		team("squad-a", "alpha", teamID.String()),
+		p,
+	)
+	h := testSettingsServer(t, teamID, reader, nil)
+
+	_, body, s := getSettings(t, h, devToken, "web")
+	if s == nil {
+		t.Fatal("want 200 projection")
+	}
+	if len(s.GoldenPath) != 2 {
+		t.Fatalf("goldenPath projection: %+v", s.GoldenPath)
+	}
+	if s.GoldenPath[0].ID != "r1" || s.GoldenPath[0].Text != "always run gofmt" || !s.GoldenPath[0].Enabled {
+		t.Fatalf("rule[0] projection: %+v", s.GoldenPath[0])
+	}
+	if s.GoldenPath[1].ID != "r2" || s.GoldenPath[1].Enabled {
+		t.Fatalf("rule[1] projection (disabled must round-trip): %+v", s.GoldenPath[1])
+	}
+	// A disabled rule must still emit "enabled":false — not drop it via omitempty.
+	if !strings.Contains(body, "\"enabled\":false") {
+		t.Fatalf("disabled rule must emit enabled:false in body: %s", body)
+	}
+	if s.GoldenPathLimits.MaxRules != GoldenPathMaxRules || s.GoldenPathLimits.MaxLen != GoldenPathMaxRuleLen {
+		t.Fatalf("limits projection: %+v", s.GoldenPathLimits)
+	}
+}
+
+// TestSettingsProjectionGoldenPathEmpty — no rules ⇒ goldenPath omitted from the
+// body (never fabricated), while the enforced caps are ALWAYS present.
+func TestSettingsProjectionGoldenPathEmpty(t *testing.T) {
+	teamID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	reader := newDashboardClient(t,
+		team("squad-a", "alpha", teamID.String()),
+		settingsProject("squad-a", "web", "https://github.com/acme/web", "main", "", nil),
+	)
+	h := testSettingsServer(t, teamID, reader, nil)
+
+	_, body, s := getSettings(t, h, devToken, "web")
+	if s == nil {
+		t.Fatal("want 200 projection")
+	}
+	if len(s.GoldenPath) != 0 {
+		t.Fatalf("expected empty golden-path projection, got %+v", s.GoldenPath)
+	}
+	if strings.Contains(body, "\"goldenPath\"") {
+		t.Fatalf("empty goldenPath must be omitted from the body: %s", body)
+	}
+	if !strings.Contains(body, "\"goldenPathLimits\"") {
+		t.Fatalf("goldenPathLimits must always be present: %s", body)
+	}
+}
+
 // TestSettingsProjectionDocsEmpty — a project with no conventions/archDocRefs
 // projects empty (never fabricated), and the omitempty keeps them out of the body.
 func TestSettingsProjectionDocsEmpty(t *testing.T) {

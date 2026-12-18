@@ -323,9 +323,16 @@ type projectRequest struct {
 	// top-level field, so a repo/sync-only save (one that does not send conventions/
 	// archDocRefs/goals) now leaves these intact — the goals full-replace footgun is
 	// closed at the server.
-	Conventions     string         `json:"conventions,omitempty"`
-	ArchDocRefs     []string       `json:"archDocRefs,omitempty"`
-	EgressPolicyRef *objectRefWire `json:"egressPolicyRef,omitempty"`
+	Conventions string   `json:"conventions,omitempty"`
+	ArchDocRefs []string `json:"archDocRefs,omitempty"`
+	// GoldenPath is the owner-authored golden-path ruleset edited by the Settings
+	// "Agent rules" card (ISI-8434, parent ISI-8427). It rides the SAME field-scoped
+	// merge as the other descriptor fields (ISI-5359): a save that omits it leaves the
+	// stored rules intact; a save that sends it REPLACES the ruleset (an empty list is a
+	// deliberate clear-all). The server owns the ENFORCED caps (GoldenPathMaxRules /
+	// GoldenPathMaxRuleLen) — the console only mirrors them for pre-submit feedback.
+	GoldenPath      []ksquadv1.GoldenPathRule `json:"goldenPath,omitempty"`
+	EgressPolicyRef *objectRefWire            `json:"egressPolicyRef,omitempty"`
 }
 
 type agentRequest struct {
@@ -1047,15 +1054,29 @@ func (s *ComposeService) planTeam(req teamRequest) applyPlan {
 
 // ── Project ─────────────────────────────────────────────────────────────────
 
+// Golden-path ENFORCED caps (ISI-8434, parent ISI-8427). These are the
+// server-side source of truth — the console mirrors them (DEFAULT_GOLDEN_PATH_LIMITS
+// in console/lib/projectSettings.ts) but never invents a limit the backend doesn't
+// hold. The golden path is injected into every Run as a TRUSTED tier, so its size is
+// a security surface: it is kept tight on purpose.
+const (
+	// GoldenPathMaxRules bounds the ruleset count (enabled + disabled).
+	GoldenPathMaxRules = 20
+	// GoldenPathMaxRuleLen bounds a single rule's text length (characters).
+	GoldenPathMaxRuleLen = 300
+)
+
 func (s *ComposeService) planProject(req projectRequest) applyPlan {
 	var errs []fieldError
 	errs = validateName("name", req.Name, errs)
 	errs = required("repo.url", req.Repo.URL, errs)
+	goldenPath, errs := validateGoldenPath(req.GoldenPath, errs)
 	spec := ksquadv1.ProjectSpec{
 		Repo:        ksquadv1.RepoSpec{URL: req.Repo.URL, Ref: req.Repo.Ref},
 		Goals:       req.Goals,
 		Conventions: req.Conventions,
 		ArchDocRefs: req.ArchDocRefs,
+		GoldenPath:  goldenPath,
 	}
 	if req.Repo.Auth != nil {
 		// AD-8: repo.auth capture — the ref must name a Secret (the wizard's
@@ -1089,6 +1110,52 @@ func (s *ComposeService) planProject(req projectRequest) applyPlan {
 		scope: writeScope{scopeIsName: true}, // write-tier on the project's own name (bound in run)
 		errs:  errs, desired: project, existing: &ksquadv1.Project{},
 	}
+}
+
+// validateGoldenPath normalises and validates the golden-path ruleset off a
+// compose request (ISI-8434). It trims each rule's text, drops whitespace-only
+// rules (a rule must say something), and enforces the server-owned caps:
+// GoldenPathMaxRules on the count and GoldenPathMaxRuleLen on each rule's length.
+// A missing or duplicate rule id is a field error — the id is the MemKeys fact
+// subject (the supersession grain), so an ambiguous one would collide versions.
+// Order is preserved (it is the order agents read the rules). A nil/empty input
+// returns a nil slice (no rules) so an unrelated save round-trips an absent field.
+func validateGoldenPath(rules []ksquadv1.GoldenPathRule, errs []fieldError) ([]ksquadv1.GoldenPathRule, []fieldError) {
+	if len(rules) == 0 {
+		return nil, errs
+	}
+	if len(rules) > GoldenPathMaxRules {
+		errs = append(errs, fieldError{"goldenPath", fmt.Sprintf("too many rules: %d (max %d)", len(rules), GoldenPathMaxRules)})
+	}
+	out := make([]ksquadv1.GoldenPathRule, 0, len(rules))
+	seen := make(map[string]struct{}, len(rules))
+	for i, r := range rules {
+		text := strings.TrimSpace(r.Text)
+		if text == "" {
+			// A whitespace-only rule is dropped, not an error — it matches the
+			// console's normalizeGoldenPath (an empty row the owner never filled in).
+			continue
+		}
+		id := strings.TrimSpace(r.ID)
+		if id == "" {
+			errs = append(errs, fieldError{fmt.Sprintf("goldenPath[%d].id", i), "rule id is required (the supersession key)"})
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			errs = append(errs, fieldError{fmt.Sprintf("goldenPath[%d].id", i), fmt.Sprintf("duplicate rule id %q", id)})
+			continue
+		}
+		seen[id] = struct{}{}
+		if len(text) > GoldenPathMaxRuleLen {
+			errs = append(errs, fieldError{fmt.Sprintf("goldenPath[%d].text", i), fmt.Sprintf("rule exceeds %d characters", GoldenPathMaxRuleLen)})
+			continue
+		}
+		out = append(out, ksquadv1.GoldenPathRule{ID: id, Text: text, Enabled: r.Enabled})
+	}
+	if len(out) == 0 {
+		return nil, errs
+	}
+	return out, errs
 }
 
 // ── Agent ─────────────────────────────────────────────────────────────────────

@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 // ============================================================================
@@ -37,6 +40,16 @@ const (
 	// projected into recall like any other untrusted knowledge (§7.2 diary tools).
 	KindDiary = "diary"
 )
+
+// KindGoldenPath is the owner-authored project golden-path / lint rule (ISI-8427 / ISI-8434,
+// WS-B). It is a HUMAN-ONLY, TRUSTED kind: unlike note/fact/diary (which the agent weighs as
+// untrusted recall), a golden_path record is governance the agent is expected to OBEY, injected
+// by WS-C's trusted recall tier. Its trust therefore follows its WRITE PATH, never a trust claim
+// in the body — so it is written ONLY by the control-plane projection, authored by a verified
+// human principal with server-derived scope. It is deliberately ABSENT from agentWritableKinds
+// and additionally rejected by an explicit guard in MemoryWrite: no agent, and no prompt-injected
+// content, can forge a rule through the memory_write/memory_store surface.
+const KindGoldenPath = "golden_path"
 
 // agentWritableKinds is the closed allowlist enforced at write time. A kind outside it — including the
 // server-reserved projected kinds — is rejected, never silently coerced.
@@ -95,6 +108,13 @@ func (s *WriteService) MemoryWrite(ctx context.Context, author AuthorScope, kind
 	if kind == "" {
 		kind = KindNote
 	}
+	// Anti-forgery fence (WINV3 + ISI-8434): a golden_path rule is TRUSTED governance written only
+	// by the control-plane projection; reject it here EXPLICITLY — ahead of the generic allowlist
+	// check — so the refusal is unambiguous and holds by construction. No agent call, and no
+	// prompt-injected content coaxing the agent into a memory_write, can mint a trusted rule.
+	if kind == KindGoldenPath {
+		return Record{}, fmt.Errorf("memory_write: kind %q is control-plane-only — it cannot be written through the agent memory tool (owner-authored, server-projected)", KindGoldenPath)
+	}
 	if _, ok := agentWritableKinds[kind]; !ok {
 		// A server-reserved projected kind, or an unknown one — refuse rather than let an agent forge
 		// a discussion/handoff row or pollute the index with an unrecognized kind (WINV3).
@@ -114,8 +134,8 @@ func (s *WriteService) MemoryWrite(ctx context.Context, author AuthorScope, kind
 	}
 
 	return s.backend.Write(ctx, WriteRequest{
-		SquadID:     author.TeamID,   // server-stamped tenancy (WINV1)
-		ProjectID:   projectID,       // body-supplied narrower scope (never widens)
+		SquadID:     author.TeamID,    // server-stamped tenancy (WINV1)
+		ProjectID:   projectID,        // body-supplied narrower scope (never widens)
 		PrincipalID: author.Principal, // server-stamped author (WINV2)
 		RunID:       author.RunID,
 		AgentID:     author.AgentID,
@@ -123,6 +143,85 @@ func (s *WriteService) MemoryWrite(ctx context.Context, author AuthorScope, kind
 		Content:     content,
 		Embedding:   vec,
 		Provenance:  prov,
+	})
+}
+
+// goldenPathNamespace is the fixed UUIDv5 namespace golden-path record ids derive from — a distinct
+// namespace from the projection bridges (workitemindex/discussionindex) so a rule id can never collide
+// with a work-item/discussion record id.
+var goldenPathNamespace = uuid.MustParse("5c9d7e2a-3b4f-5a6d-8e1b-2f3a4c5d6e70")
+
+// GoldenPathRecordID is the deterministic memory record id for ONE revision of ONE golden-path rule, in
+// ONE team's scope. The signature covers (squad, project, rule id, text, enabled): an UNCHANGED rule
+// re-derives the SAME id (so a re-sweep is an ON CONFLICT no-op), while an EDIT (text) advances the id
+// (a new row the supersede companion then promotes, retiring the prior revision). squad is part of the
+// signature because the same rule is projected into EVERY consuming team's scope — without it two teams
+// would derive the SAME id and the second team's write would collide with the first team's row (the
+// record id is the primary key). project_id + rule id are the supersession grain WS-C keys on.
+func GoldenPathRecordID(squadID, projectID, ruleID, text string, enabled bool) string {
+	sig := fmt.Sprintf("v1:%s/%s#%s@%t:%s", squadID, projectID, ruleID, enabled, text)
+	return uuid.NewSHA1(goldenPathNamespace, []byte("golden-path-record:"+sig)).String()
+}
+
+// GoldenPathScope is the server-derived (team, project) tenancy plus the human owner principal for a
+// golden-path projection write (ISI-8438). EVERY field is derived SERVER-SIDE by the control-plane
+// projection from the Project CR (and the consuming Team), NEVER from a client body — the whole golden
+// path trust model is that a rule's authority follows its WRITE PATH, so there is no argument here a
+// request could use to widen tenancy, re-scope a rule, or forge the authoring principal.
+type GoldenPathScope struct {
+	TeamID    string // consuming team UID → squad_id (tenancy root, WINV1)
+	ProjectID string // Project UID → scope_project_id (the recall-narrowing scope + supersession key)
+	Principal string // the server-derived human owner principal recorded as the author (human-only, WINV2)
+}
+
+// WriteGoldenPath is the CONTROL-PLANE-ONLY golden-path projection primitive (ISI-8438, WS-B2). It
+// commits ONE owner-authored rule as a TRUSTED-provenance golden_path record and is the SOLE writer of
+// that kind: it is deliberately NOT routed through MemoryWrite and is NOT exposed on the agent tool
+// surface, so the MemoryWrite anti-forgery fence (which rejects kind golden_path) stays load-bearing —
+// no agent call, and no prompt-injected content, can mint a rule. Authorship is HUMAN: AgentID is nil
+// (is_agent derived false) and the principal is the server-derived owner, recorded in both the stamped
+// principal column and the honest provenance. The record id is the deterministic GoldenPathRecordID, so
+// an unchanged re-projection is an idempotent no-op; the operator's SupersedeGoldenPathRules companion
+// retires any prior revision / disabled / removed rule. Returns the committed record (its ID is the
+// keep-id the caller feeds the supersede pass).
+func (s *WriteService) WriteGoldenPath(ctx context.Context, scope GoldenPathScope, ruleID, text string, enabled bool) (Record, error) {
+	if scope.TeamID == "" {
+		return Record{}, fmt.Errorf("write_golden_path: team scope is required (server-derived from the consuming Team, never a request arg)")
+	}
+	if scope.ProjectID == "" {
+		return Record{}, fmt.Errorf("write_golden_path: project scope is required (server-derived from the Project CR, never a request arg)")
+	}
+	if ruleID == "" {
+		return Record{}, fmt.Errorf("write_golden_path: rule id is required (the supersession grain)")
+	}
+	if text == "" {
+		return Record{}, fmt.Errorf("write_golden_path: rule text is required")
+	}
+	principal := scope.Principal
+	if principal == "" {
+		// Defence in depth: a Project with no resolvable owner still projects an honestly-attributed
+		// rule rather than an empty author — the rule's TRUST comes from the write path, not this label.
+		principal = "control-plane"
+	}
+
+	vec, err := s.embed.Embed(ctx, text)
+	if err != nil {
+		return Record{}, fmt.Errorf("write_golden_path: embed rule: %w", err)
+	}
+
+	rid := GoldenPathRecordID(scope.TeamID, scope.ProjectID, ruleID, text, enabled)
+	projectID := scope.ProjectID
+	prov := NewGoldenPathProvenance(scope.ProjectID, ruleID, principal, enabled, time.Now().UTC())
+	return s.backend.Write(ctx, WriteRequest{
+		SquadID:     scope.TeamID,   // server-stamped tenancy (WINV1)
+		ProjectID:   &projectID,     // the project scope recall narrows on
+		PrincipalID: principal,      // server-derived human owner (WINV2); principal_id is text
+		AgentID:     nil,            // HUMAN-only kind — never an agent author
+		Kind:        KindGoldenPath, // the TRUSTED kind the agent write path cannot forge
+		Content:     text,
+		Embedding:   vec,
+		Provenance:  prov,
+		DedupeID:    &rid,
 	})
 }
 

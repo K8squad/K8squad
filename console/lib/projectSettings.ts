@@ -50,7 +50,127 @@ export interface ProjectSettings {
    *  (ISI-5303). Plain spec text — never carries token/Secret data. */
   conventions?: string;
   archDocRefs?: string[];
+  /** Ordered golden-path ruleset edited by the "Agent rules" card (ISI-8436,
+   *  parent ISI-8427). READ projection of the current rules — the control plane
+   *  (WS-B / ISI-8434) projects each rule into a MemKeys `golden_path` fact
+   *  server-side; this field only ever mirrors the owner-authored list back.
+   *  Absent ⇒ the deployment hasn't wired golden-path yet; the card renders its
+   *  empty state. The agent write path can NEVER populate this (anti-forgery). */
+  goldenPath?: GoldenPathRule[];
+  /** The ENFORCED caps (WS-A/WS-B own the server constants; the card only
+   *  mirrors them — it never invents a limit the backend doesn't hold). Absent
+   *  ⇒ the card falls back to {@link DEFAULT_GOLDEN_PATH_LIMITS}. */
+  goldenPathLimits?: GoldenPathLimits;
   canEdit: boolean;
+}
+
+// ── Golden path / Agent rules (ISI-8436, parent ISI-8427) ─────────────────────
+//
+// An ordered list of owner-authored rules the agents treat as TRUSTED governance
+// (unlike Docs & conventions, which is untrusted context the agent merely weighs).
+// Row order IS the order agents read them. Disabled rules are retained but not
+// injected by WS-C's trusted recall tier. Rules are authored ONLY through this
+// human-authenticated console write path — the agent memory-write tool rejects
+// `type:"golden_path"` by construction (WS-B), so a rule's trust follows its write
+// path, never a `trust:"trusted"` claim in the body.
+
+/** One golden-path rule. `id` is the stable MemKeys `fact.subject` so an edit
+ *  SUPERSEDES rather than duplicates; `enabled:false` retains the rule without
+ *  injecting it. */
+export interface GoldenPathRule {
+  id: string;
+  text: string;
+  enabled: boolean;
+}
+
+/** The two bounded-injection caps the card surfaces. Both are ENFORCED
+ *  server-side by WS-A/WS-B; the UI mirrors them for pre-submit feedback only. */
+export interface GoldenPathLimits {
+  /** Max number of rules (enabled + disabled). */
+  maxRules: number;
+  /** Max characters per rule. */
+  maxLen: number;
+}
+
+/** Recommended defaults (WS-D design §5) used until the settings projection
+ *  carries `goldenPathLimits` from the server. The golden path is injected into
+ *  every Run as a trusted tier, so its size is a security surface — kept tight. */
+export const DEFAULT_GOLDEN_PATH_LIMITS: GoldenPathLimits = {
+  maxRules: 20,
+  maxLen: 300,
+};
+
+/** Resolve the caps for a projection, falling back to the recommended defaults
+ *  when the server hasn't wired `goldenPathLimits` yet. */
+export function goldenPathLimits(settings: ProjectSettings): GoldenPathLimits {
+  return settings.goldenPathLimits ?? DEFAULT_GOLDEN_PATH_LIMITS;
+}
+
+/** Char-counter tone for a rule of length `len` against `maxLen` (WS-D §5):
+ *  amber from 90% of the cap, red once over it. */
+export function goldenPathCounterTone(
+  len: number,
+  maxLen: number,
+): "ok" | "warn" | "bad" {
+  if (len > maxLen) return "bad";
+  if (len >= Math.floor(maxLen * 0.9)) return "warn";
+  return "ok";
+}
+
+/** Validate a single rule's text against the per-rule caps. Returns an inline
+ *  error string (rendered verbatim) or null when the rule is saveable. Empty /
+ *  whitespace-only text is not saveable (a rule must say something). */
+export function goldenPathRuleError(
+  text: string,
+  maxLen: number,
+): string | null {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return "A rule can't be empty.";
+  if (text.length > maxLen)
+    return `Rule exceeds ${maxLen} characters — trim it to save.`;
+  return null;
+}
+
+/** True when the ruleset is at (or over) the count ceiling — `+ Add rule` is
+ *  disabled here. Counts enabled AND disabled rules (both consume the budget). */
+export function goldenPathAtCeiling(
+  rules: GoldenPathRule[],
+  limits: GoldenPathLimits,
+): boolean {
+  return rules.length >= limits.maxRules;
+}
+
+/** Move the rule at `index` one slot up (dir -1) or down (dir +1). Pure — returns
+ *  a new array; a no-op move (off either end) returns the input array unchanged. */
+export function moveGoldenPathRule(
+  rules: GoldenPathRule[],
+  index: number,
+  dir: -1 | 1,
+): GoldenPathRule[] {
+  const target = index + dir;
+  if (
+    index < 0 ||
+    index >= rules.length ||
+    target < 0 ||
+    target >= rules.length
+  )
+    return rules;
+  const next = [...rules];
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+}
+
+/** Normalise a ruleset for persistence: trim each rule's text, drop empty rules,
+ *  and cap the count to `maxRules` (defense-in-depth — the client never sends
+ *  more than the backend will accept). Pure + order-preserving. */
+export function normalizeGoldenPath(
+  rules: GoldenPathRule[],
+  limits: GoldenPathLimits,
+): GoldenPathRule[] {
+  return rules
+    .map((r) => ({ ...r, text: r.text.trim() }))
+    .filter((r) => r.text.length > 0)
+    .slice(0, limits.maxRules);
 }
 
 /** The distinct honest state an HTTP status carries (mirrors GithubStatusState).
@@ -152,6 +272,10 @@ export interface ProjectDetail {
    *  preserves them across unrelated (repo/sync/PAT) saves (ISI-5303). */
   conventions?: string;
   archDocRefs?: string[];
+  /** Owner-authored golden-path ruleset (ISI-8436). Round-tripped so a full-spec
+   *  compose PUT for an unrelated concern (repo/sync/PAT/docs) never drops the
+   *  rules. WS-B projects these into MemKeys `golden_path` facts server-side. */
+  goldenPath?: GoldenPathRule[];
   egressPolicyRef?: { name: string; namespace?: string } | null;
 }
 
@@ -204,6 +328,11 @@ export function buildProjectPutBody(
     credentialSecretRef?: WireSecretRef;
     sync?: SyncOverlay;
     docs?: DocsOverlay;
+    /** The golden-path ruleset the "Agent rules" card edits (ISI-8436). When
+     *  present it replaces the stored rules (an empty list is a deliberate
+     *  clear-all); when omitted the existing rules round-trip untouched so an
+     *  unrelated save never drops them. */
+    goldenPath?: GoldenPathRule[];
   },
 ): Record<string, unknown> {
   const repo: Record<string, unknown> = { url: overlay.repoUrl.trim() };
@@ -253,6 +382,17 @@ export function buildProjectPutBody(
     : (detail.archDocRefs ?? []);
   const archDocRefs = rawRefs.map((r) => r.trim()).filter((r) => r.length > 0);
   if (archDocRefs.length) body.archDocRefs = archDocRefs;
+
+  // Golden path (ISI-8436): an overlay replaces the ruleset; otherwise the
+  // existing rules ride through untouched (full-replace safety, same rule as
+  // docs/goals/egress). Each rule's text is trimmed and empty rules dropped; an
+  // empty resulting list is a deliberate clear ⇒ the field is omitted (backend
+  // omitempty ⇒ rules cleared).
+  const rawRules = overlay.goldenPath ?? detail.goldenPath ?? [];
+  const goldenPath = rawRules
+    .map((r) => ({ id: r.id, text: r.text.trim(), enabled: r.enabled }))
+    .filter((r) => r.text.length > 0);
+  if (goldenPath.length) body.goldenPath = goldenPath;
 
   if (detail.egressPolicyRef && detail.egressPolicyRef.name)
     body.egressPolicyRef = detail.egressPolicyRef;

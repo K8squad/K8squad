@@ -500,12 +500,13 @@ describe("<ProjectSettingsScreen> — ISI-4839 section-nav scroll-spy", () => {
     render(<ProjectSettingsScreen projectId="proj-a" />);
     await waitFor(() => screen.getByTestId("settings-ready"));
 
-    // On mount the first section is active, and all five section cards are observed
-    // (repository, credentials, access, sync, docs — credentials added by ISI-5847).
+    // On mount the first section is active, and all six section cards are observed
+    // (repository, credentials, access, sync, docs — credentials added by ISI-5847;
+    // golden-path / Agent rules added by ISI-8436).
     expect(screen.getByTestId("settings-nav-repository").className).toContain(
       "settings__nav-link--active",
     );
-    expect(observed.length).toBe(5);
+    expect(observed.length).toBe(6);
     expect(ioCallback).not.toBeNull();
 
     // "Access & credentials" scrolls into the trigger band → the active link follows it,

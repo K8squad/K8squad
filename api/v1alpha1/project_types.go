@@ -66,6 +66,19 @@ type ProjectSpec struct {
 	// +optional
 	ArchDocRefs []string `json:"archDocRefs,omitempty"`
 
+	// GoldenPath is the owner-authored golden-path / lint ruleset (ISI-8427,
+	// WS-B/ISI-8434). Unlike Conventions (untrusted context the agent merely
+	// weighs), these rules are TRUSTED governance the agent is expected to obey:
+	// the control plane projects each rule into a trusted MemKeys golden_path
+	// fact (one fact per rule, keyed on rule id for granular supersession +
+	// enable/disable) which WS-C injects as a trusted recall tier. The ruleset
+	// is authored ONLY through the human-authenticated Settings write path; the
+	// agent memory-write tool rejects kind "golden_path" by construction, so a
+	// rule's trust follows its write path, never a claim in its body. Row order
+	// is the order agents read the rules. NON-SECRET descriptor text only.
+	// +optional
+	GoldenPath []GoldenPathRule `json:"goldenPath,omitempty"`
+
 	// ContextBudget is the project-level default per-tier token allocation
 	// (§8.5) — raise it once for projects with large architecture docs and
 	// every agent on the project inherits it. Per-Agent overrides via
@@ -81,6 +94,20 @@ type ProjectSpec struct {
 	// RBAC scope queries (internal/index).
 	// +optional
 	OwnedBy PrincipalRef `json:"ownedBy,omitempty"`
+}
+
+// GoldenPathRule is one owner-authored golden-path rule (ISI-8434). ID is the
+// stable identifier the control plane uses as the MemKeys fact subject so an
+// edit SUPERSEDES the prior version rather than duplicating it; Text is the rule
+// body (NON-SECRET descriptor text); Enabled false retains the rule without
+// injecting it into the trusted recall tier.
+type GoldenPathRule struct {
+	// +kubebuilder:validation:Required
+	ID string `json:"id"`
+	// +kubebuilder:validation:Required
+	Text string `json:"text"`
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 var _ OwnedByHolder = &Project{}
