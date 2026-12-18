@@ -38,6 +38,16 @@ const (
 	KindDiary = "diary"
 )
 
+// KindGoldenPath is the owner-authored project golden-path / lint rule (ISI-8427 / ISI-8434,
+// WS-B). It is a HUMAN-ONLY, TRUSTED kind: unlike note/fact/diary (which the agent weighs as
+// untrusted recall), a golden_path record is governance the agent is expected to OBEY, injected
+// by WS-C's trusted recall tier. Its trust therefore follows its WRITE PATH, never a trust claim
+// in the body — so it is written ONLY by the control-plane projection, authored by a verified
+// human principal with server-derived scope. It is deliberately ABSENT from agentWritableKinds
+// and additionally rejected by an explicit guard in MemoryWrite: no agent, and no prompt-injected
+// content, can forge a rule through the memory_write/memory_store surface.
+const KindGoldenPath = "golden_path"
+
 // agentWritableKinds is the closed allowlist enforced at write time. A kind outside it — including the
 // server-reserved projected kinds — is rejected, never silently coerced.
 var agentWritableKinds = map[string]struct{}{
@@ -95,6 +105,13 @@ func (s *WriteService) MemoryWrite(ctx context.Context, author AuthorScope, kind
 	if kind == "" {
 		kind = KindNote
 	}
+	// Anti-forgery fence (WINV3 + ISI-8434): a golden_path rule is TRUSTED governance written only
+	// by the control-plane projection; reject it here EXPLICITLY — ahead of the generic allowlist
+	// check — so the refusal is unambiguous and holds by construction. No agent call, and no
+	// prompt-injected content coaxing the agent into a memory_write, can mint a trusted rule.
+	if kind == KindGoldenPath {
+		return Record{}, fmt.Errorf("memory_write: kind %q is control-plane-only — it cannot be written through the agent memory tool (owner-authored, server-projected)", KindGoldenPath)
+	}
 	if _, ok := agentWritableKinds[kind]; !ok {
 		// A server-reserved projected kind, or an unknown one — refuse rather than let an agent forge
 		// a discussion/handoff row or pollute the index with an unrecognized kind (WINV3).
@@ -114,8 +131,8 @@ func (s *WriteService) MemoryWrite(ctx context.Context, author AuthorScope, kind
 	}
 
 	return s.backend.Write(ctx, WriteRequest{
-		SquadID:     author.TeamID,   // server-stamped tenancy (WINV1)
-		ProjectID:   projectID,       // body-supplied narrower scope (never widens)
+		SquadID:     author.TeamID,    // server-stamped tenancy (WINV1)
+		ProjectID:   projectID,        // body-supplied narrower scope (never widens)
 		PrincipalID: author.Principal, // server-stamped author (WINV2)
 		RunID:       author.RunID,
 		AgentID:     author.AgentID,

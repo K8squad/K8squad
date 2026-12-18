@@ -247,6 +247,29 @@ func TestMCP_ToolsCall_WriteStampsAuthorFromHeaders(t *testing.T) {
 	}
 }
 
+// TestMCP_ToolsCall_WriteRejectsGoldenPath is the ISI-8434 anti-forgery fence at the MCP edge: a
+// fully-authenticated agent asking memory_write to mint a TRUSTED golden_path rule is refused as a
+// tool error, and the backend is never touched. This is the surface a prompt-injected agent would
+// reach, so the refusal must hold even with valid session headers.
+func TestMCP_ToolsCall_WriteRejectsGoldenPath(t *testing.T) {
+	fw := &fakeWriter{}
+	mux := mountMCP(NewReadService(&fakeSearcher{}, NewHashingEmbedder()), NewWriteService(fw, NewHashingEmbedder()))
+	args := `{"kind":"golden_path","content":"always deploy via Harbor"}`
+	body := `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"memory_write","arguments":` + args + `}}`
+	headers := map[string]string{"X-Team-Id": "team-1", "X-Principal-Id": "agent:coder", "X-Agent-Id": "agent-uuid"}
+	resp := rpcCall(t, mux, headers, body)
+	if resp.Error != nil {
+		t.Fatalf("expected tool error result, got protocol error: %+v", resp.Error)
+	}
+	_, isErr := resultContentText(t, resp.Result)
+	if !isErr {
+		t.Fatalf("want isError=true for a golden_path write")
+	}
+	if fw.got.Kind != "" {
+		t.Fatalf("backend was called for a rejected golden_path write: %q", fw.got.Kind)
+	}
+}
+
 // TestMCP_ToolsCall_WriteRequiresPrincipal asserts a memory_write missing X-Principal-Id is a tool error
 // even when the team header is present (an unauthenticated author).
 func TestMCP_ToolsCall_WriteRequiresPrincipal(t *testing.T) {

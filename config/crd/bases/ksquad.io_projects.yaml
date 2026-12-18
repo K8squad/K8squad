@@ -128,6 +128,37 @@ spec:
                 items:
                   type: string
                 type: array
+              goldenPath:
+                description: |-
+                  GoldenPath is the owner-authored golden-path / lint ruleset (ISI-8427,
+                  WS-B/ISI-8434). Unlike Conventions (untrusted context the agent merely
+                  weighs), these rules are TRUSTED governance the agent is expected to obey:
+                  the control plane projects each rule into a trusted MemKeys golden_path
+                  fact (one fact per rule, keyed on rule id for granular supersession +
+                  enable/disable) which WS-C injects as a trusted recall tier. The ruleset
+                  is authored ONLY through the human-authenticated Settings write path; the
+                  agent memory-write tool rejects kind "golden_path" by construction, so a
+                  rule's trust follows its write path, never a claim in its body. Row order
+                  is the order agents read the rules. NON-SECRET descriptor text only.
+                items:
+                  description: |-
+                    GoldenPathRule is one owner-authored golden-path rule (ISI-8434). ID is the
+                    stable identifier the control plane uses as the MemKeys fact subject so an
+                    edit SUPERSEDES the prior version rather than duplicating it; Text is the rule
+                    body (NON-SECRET descriptor text); Enabled false retains the rule without
+                    injecting it into the trusted recall tier.
+                  properties:
+                    enabled:
+                      type: boolean
+                    id:
+                      type: string
+                    text:
+                      type: string
+                  required:
+                  - id
+                  - text
+                  type: object
+                type: array
               ownedBy:
                 description: |-
                   OwnedBy is the owner principal ref (story 1.6, ISI-2522): the
