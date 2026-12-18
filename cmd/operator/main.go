@@ -78,6 +78,7 @@ import (
 	cifailure "github.com/K8squad/K8squad/pkg/controller/cifailure"
 	"github.com/K8squad/K8squad/pkg/controller/contextsource"
 	credentialctrl "github.com/K8squad/K8squad/pkg/controller/credential"
+	goldenpath "github.com/K8squad/K8squad/pkg/controller/goldenpath"
 	issuetrigger "github.com/K8squad/K8squad/pkg/controller/issuetrigger"
 	mcpserverctrl "github.com/K8squad/K8squad/pkg/controller/mcpserver"
 	otelgate "github.com/K8squad/K8squad/pkg/controller/otelgate"
@@ -589,12 +590,22 @@ func main() {
 		// operator /metrics endpoint) so the state is operator-visible.
 		// Observability only; no behavior change to recall itself.
 		recallhealth.Register(metrics.Registry)
+		// WS-B2 golden-path projection seams (ISI-8438): when the store opens, the
+		// same *memory.PgVectorStore backs both the control-plane-only WriteService
+		// (the SOLE writer of the trusted golden_path kind) and the supersede
+		// companion the goldenpath reconciler binds below. Both stay nil when the
+		// store does not open, so the reconciler is simply not registered — the same
+		// fail-open posture as untrusted recall.
+		var goldenPathWriter goldenpath.RuleWriter
+		var goldenPathSuperseder goldenpath.RuleSuperseder
 		memCtx, memCancel := context.WithTimeout(ctx, 30*time.Second)
 		if memStore, memErr := memory.Open(memCtx, memCfg); memErr != nil {
 			ctrl.Log.Error(memErr, "memory recall disabled: memory store unavailable (untrusted-recall tier stays empty)")
 			recallhealth.Boot(recallhealth.ReasonMemoryOpenFailed)
 		} else {
 			ctxDeps.Memory = memory.NewReadService(memStore, memory.NewEmbedder(memCfg))
+			goldenPathWriter = memory.NewWriteService(memStore, memory.NewEmbedder(memCfg))
+			goldenPathSuperseder = memStore
 			ctrl.Log.Info("memory recall wired (fresh + pinned arms)", "embedderEndpoint", memCfg.EmbedderEndpoint)
 			if memCfg.EmbedderEndpoint == "" {
 				recallhealth.Boot(recallhealth.ReasonEmbedderFallback)
@@ -669,6 +680,23 @@ func main() {
 		}).SetupWithManager(mgr); err != nil {
 			ctrl.Log.Error(err, "unable to set up Run reconciler")
 			os.Exit(1)
+		}
+
+		// WS-B2 golden-path projection (ISI-8438, parent ISI-8434): project every
+		// Project's spec.goldenPath ruleset into the consuming teams' TRUSTED
+		// golden_path facts so WS-C can inject them as the trusted recall tier.
+		// Registered only when the memory store opened (both seams are the same
+		// *memory.PgVectorStore) — otherwise there is nowhere to project, matching
+		// the fail-open posture of the recall wiring above. The control-plane
+		// WriteService is the SOLE writer of the kind; the agent memory_write tool
+		// rejects golden_path by construction (ISI-8434 write-fence).
+		if goldenPathWriter != nil && goldenPathSuperseder != nil {
+			if err := goldenpath.NewReconciler(mgr.GetClient(), goldenPathWriter, goldenPathSuperseder).SetupWithManager(mgr); err != nil {
+				ctrl.Log.Error(err, "unable to set up golden-path projection reconciler")
+				os.Exit(1)
+			}
+		} else {
+			ctrl.Log.Info("golden-path projection disabled: memory store unavailable (trusted golden_path tier stays empty)")
 		}
 
 		// ISI-8195 (durable fix for ISI-8174 Option 1): the terminal-run TTL

@@ -176,6 +176,50 @@ func NewWorkItemProvenance(workItemID, state, principal string, commentCount int
 	return b
 }
 
+// ProvenanceSourceGoldenPath is the provenance.source value the WS-B2 golden-path projection stamps on
+// golden_path rows (ISI-8438, parent ISI-8434). Unlike the discussion/handoff/work-item sources — which
+// mark UNTRUSTED projected knowledge — this marks a TRUSTED, control-plane-projected governance rule:
+// its authority follows the SERVER-SIDE write path (WriteGoldenPath, unreachable from the agent tool
+// surface), never a trust claim in its body. WS-C (ISI-8435) keys on this source to lift the row into
+// the trusted recall tier; the supersede companion keys on it to retire a project's stale rules.
+const ProvenanceSourceGoldenPath = "golden-path"
+
+// goldenPathProvenance is the honest descriptor carried in a projected golden-path record's provenance
+// jsonb: the Project scope (the supersession grain, with RuleID), the rule's enabled state at projection
+// time (always true — only enabled rules are projected; retained for WS-C/audit symmetry), and the
+// server-derived human principal (the owner who authored the ruleset — golden_path is HUMAN-only, so
+// there is no agent id and is_agent is derived false). Written by NewGoldenPathProvenance; read back
+// verbatim — provenance in = provenance out, never laundered through the substrate columns.
+type goldenPathProvenance struct {
+	Source          string `json:"source"`
+	ProjectID       string `json:"project_id"`
+	RuleID          string `json:"rule_id"`
+	Enabled         bool   `json:"enabled"`
+	AuthorPrincipal string `json:"author_principal"`
+	WrittenAt       string `json:"written_at"` // RFC3339 — the projection time
+}
+
+// NewGoldenPathProvenance builds the provenance jsonb the WS-B2 golden-path projection stamps on a
+// projected rule record (ISI-8438). Taking primitives (not a ksquadv1 type) keeps this package decoupled
+// from api/v1alpha1 exactly as NewWorkItemProvenance keeps it decoupled from pkg/coord: the projection
+// is a consumer of the Project CR, never an import of it. principal is the server-derived owner (never a
+// client claim); project_id + rule_id are the supersession key.
+func NewGoldenPathProvenance(projectID, ruleID, principal string, enabled bool, writtenAt time.Time) json.RawMessage {
+	p := goldenPathProvenance{
+		Source:          ProvenanceSourceGoldenPath,
+		ProjectID:       projectID,
+		RuleID:          ruleID,
+		Enabled:         enabled,
+		AuthorPrincipal: principal,
+		WrittenAt:       writtenAt.Format(time.RFC3339Nano),
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return b
+}
+
 // NewDiscussionProvenance builds the provenance jsonb the 10.2 indexer stamps on a projected discussion
 // record. buildEnvelope reads exactly these fields back out — provenance in = provenance out, no
 // laundering. Taking primitives (not the discussion type) keeps this package decoupled from discussion.

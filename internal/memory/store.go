@@ -465,6 +465,43 @@ func (s *PgVectorStore) SupersedeWorkItemRecords(ctx context.Context, squadID, w
 	return tag.RowsAffected(), nil
 }
 
+// SupersedeGoldenPathRules is the WS-B2 golden-path projection companion (ISI-8438, the golden-path
+// sibling of SupersedeWorkItemRecords). Unlike that one — which keeps exactly ONE live record per work
+// item — a project has MANY live golden_path records at once (one per ENABLED rule), so this is a
+// keep-SET retract, not a keep-ONE: after the projection re-writes the project's currently-enabled rules
+// (each an idempotent GoldenPathRecordID write), this soft-retracts every OTHER live golden_path record
+// for the same (squad, project) scope — which collapses all three mutations through one pass: an EDITED
+// rule's old revision (its id left the keep-set), a DISABLED rule (not projected, so absent from the
+// keep-set — retained in the CR but retired from the trusted tier), and a REMOVED rule (gone from the
+// CR). An empty keep-set (every rule removed/disabled) retires the whole project's ruleset. The retract
+// is a §7.4 invalidated_at stamp, never a DELETE — superseded rules stay queryable for audit. Scope is
+// keyed on the provenance source + project_id jsonb (stamped by NewGoldenPathProvenance), mirroring the
+// work-item/discussion companions. Not part of the Backend seam: a writer-side store companion.
+func (s *PgVectorStore) SupersedeGoldenPathRules(ctx context.Context, squadID, projectID string, keepIDs []string) (int64, error) {
+	if squadID == "" || projectID == "" {
+		return 0, fmt.Errorf("supersede golden path rules: squadID and projectID are required")
+	}
+	// keepIDs may be empty (a clear-all) — then NOT (id = ANY('{}')) is true for every row, retiring the
+	// project's whole live ruleset. A nil slice is bound as an empty uuid[], not NULL.
+	keep := keepIDs
+	if keep == nil {
+		keep = []string{}
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE memory.memory_records SET invalidated_at = now()
+		 WHERE squad_id = $1::uuid
+		   AND kind = $2
+		   AND invalidated_at IS NULL
+		   AND provenance->>'source' = $3
+		   AND provenance->>'project_id' = $4
+		   AND NOT (id = ANY($5::uuid[]))`,
+		squadID, KindGoldenPath, ProvenanceSourceGoldenPath, projectID, keep)
+	if err != nil {
+		return 0, fmt.Errorf("supersede golden path rules: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // RetractDiscussionThreadRecords is the discussion-side reset companion (ISI-7228 GAP-3, the
 // sibling of SupersedeWorkItemRecords): a thread reset (ADR-0030 reset-marker) hides the pre-marker
 // transcript from the room, and this soft-retracts the indexer's projected records for that hidden

@@ -454,3 +454,130 @@ func TestPgVector_SquadIDScopeUnderSimpleProtocol(t *testing.T) {
 		t.Fatalf("SupersedeHandoffMirrors under simple protocol (squad_id ::uuid cast regressed?): %v", err)
 	}
 }
+
+// TestPgVector_SupersedeGoldenPathRules is the WS-B2 projection supersession against real PG (ISI-8438):
+// it drives the full operator projection shape — write the ENABLED rules (each an idempotent
+// GoldenPathRecordID write), then SupersedeGoldenPathRules the (squad, project) scope to the keep-set —
+// across the three mutations the acceptance pins:
+//
+//	EDIT    → the rule's text changes, its id advances, the old revision is retired, the new is live.
+//	DISABLE → the rule is not written, so its id leaves the keep-set and its live row is retired
+//	          (the CR still carries it — retained-but-retired from the trusted tier).
+//	REMOVE  → an empty keep-set retires the project's whole live ruleset.
+//
+// Throughout, a DIFFERENT project's rules in the same squad are never touched, superseded rows stay in
+// the table (soft-retract, never DELETE), and a re-sweep with an unchanged keep-set retires nothing.
+func TestPgVector_SupersedeGoldenPathRules(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	svc := NewWriteService(store, NewHashingEmbedder())
+	squad := uuid.NewString()        // consuming team UID
+	project := uuid.NewString()      // Project UID
+	otherProject := uuid.NewString() // a different project in the SAME squad — never touched
+
+	write := func(proj, ruleID, text string, enabled bool) Record {
+		t.Helper()
+		rec, err := svc.WriteGoldenPath(ctx, GoldenPathScope{TeamID: squad, ProjectID: proj, Principal: "alice@corp"}, ruleID, text, enabled)
+		if err != nil {
+			t.Fatalf("WriteGoldenPath %s/%s: %v", proj, ruleID, err)
+		}
+		return rec
+	}
+	// supersede runs the operator's keep-set retract for `project`.
+	supersede := func(keep ...string) int64 {
+		t.Helper()
+		n, err := store.SupersedeGoldenPathRules(ctx, squad, project, keep)
+		if err != nil {
+			t.Fatalf("SupersedeGoldenPathRules: %v", err)
+		}
+		return n
+	}
+	liveIDs := func() map[string]bool {
+		t.Helper()
+		q, err := NewHashingEmbedder().Embed(ctx, "golden path query")
+		if err != nil {
+			t.Fatalf("embed query: %v", err)
+		}
+		hits, err := store.Search(ctx, SearchQuery{SquadID: squad, Kind: strPtr(KindGoldenPath), Embedding: q, Limit: 100})
+		if err != nil {
+			t.Fatalf("search: %v", err)
+		}
+		live := map[string]bool{}
+		for _, h := range hits {
+			live[h.ID] = true
+		}
+		return live
+	}
+
+	// A sentinel rule on a DIFFERENT project — must survive every supersede of `project`.
+	other := write(otherProject, "o1", "other project rule", true)
+
+	// Initial human save: two enabled rules.
+	r1 := write(project, "r1", "deploy via Harbor", true)
+	r2 := write(project, "r2", "no secrets in logs", true)
+	if n := supersede(r1.ID, r2.ID); n != 0 {
+		t.Fatalf("initial supersede retired %d, want 0 (first projection)", n)
+	}
+	live := liveIDs()
+	if !live[r1.ID] || !live[r2.ID] || !live[other.ID] {
+		t.Fatalf("after initial save, live=%v; want r1,r2,other all live", live)
+	}
+
+	// EDIT r1's text → a new id; the old revision must retire.
+	r1b := write(project, "r1", "deploy ONLY via Harbor by digest", true)
+	if r1b.ID == r1.ID {
+		t.Fatal("editing rule text must advance the record id")
+	}
+	if n := supersede(r1b.ID, r2.ID); n != 1 {
+		t.Fatalf("edit supersede retired %d, want 1 (old r1)", n)
+	}
+	live = liveIDs()
+	if live[r1.ID] {
+		t.Fatal("edited rule's OLD revision still live")
+	}
+	if !live[r1b.ID] || !live[r2.ID] {
+		t.Fatal("edited rule's new revision or r2 missing after edit")
+	}
+
+	// DISABLE r2: it is not written, so the keep-set is just r1b — r2's live row retires.
+	if n := supersede(r1b.ID); n != 1 {
+		t.Fatalf("disable supersede retired %d, want 1 (r2)", n)
+	}
+	live = liveIDs()
+	if live[r2.ID] {
+		t.Fatal("disabled rule still live in the trusted scope")
+	}
+	if !live[r1b.ID] {
+		t.Fatal("still-enabled r1 missing after disabling r2")
+	}
+
+	// REMOVE everything: empty keep-set clears the project's whole live ruleset.
+	if n := supersede(); n != 1 {
+		t.Fatalf("clear-all supersede retired %d, want 1 (r1b)", n)
+	}
+	live = liveIDs()
+	if live[r1b.ID] {
+		t.Fatal("cleared ruleset still has a live rule")
+	}
+
+	// The DIFFERENT project's rule survived every supersede of `project`.
+	if !live[other.ID] {
+		t.Fatal("a different project's golden-path rule was wrongly retired")
+	}
+
+	// Idempotent: re-running the clear-all retires nothing more.
+	if n := supersede(); n != 0 {
+		t.Fatalf("re-supersede retired %d, want 0 (idempotent)", n)
+	}
+
+	// Soft-retract, never DELETE: the retired rows stay in the table for audit.
+	var total int
+	if err := store.Pool().QueryRow(ctx,
+		`SELECT count(*) FROM memory.memory_records WHERE squad_id = $1::uuid AND kind = $2 AND provenance->>'project_id' = $3`,
+		squad, KindGoldenPath, project).Scan(&total); err != nil {
+		t.Fatalf("count retired rows: %v", err)
+	}
+	if total != 4 {
+		t.Fatalf("golden_path rows for project = %d, want 4 (r1, r1b, r2, all retired but never deleted)", total)
+	}
+}
