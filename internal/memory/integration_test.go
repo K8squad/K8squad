@@ -577,7 +577,7 @@ func TestPgVector_SupersedeGoldenPathRules(t *testing.T) {
 		squad, KindGoldenPath, project).Scan(&total); err != nil {
 		t.Fatalf("count retired rows: %v", err)
 	}
-	if total != 4 {
-		t.Fatalf("golden_path rows for project = %d, want 4 (r1, r1b, r2, all retired but never deleted)", total)
+	if total != 3 {
+		t.Fatalf("golden_path rows for project = %d, want 3 (r1, r1b, r2, all retired but never deleted)", total)
 	}
 }
