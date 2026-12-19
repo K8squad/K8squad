@@ -55,10 +55,19 @@ const (
 	// so the next A2A request recreates it from the envelope (the ≤3 s
 	// near-bare-exec path); the old Handle is stale.
 	StateStopped ProcState = "stopped"
+	// StateSuspended: teleported out — worker FREED to the host's checkpoint
+	// store (ADR-0035 §3b Teleporter, A′-PoC). Unlike StateHibernated (SIGSTOP,
+	// resident) the worker is gone; unlike StateStopped the slot restores via
+	// Resume(token), not Recreate(envelope), and the restored endpoint MAY
+	// differ. Reached only on a Teleporter host; LocalHost/kube hosts never
+	// enter it (INV-4). The old Handle is stale and the slot carries a
+	// persisted SuspendToken until the router resumes it.
+	StateSuspended ProcState = "suspended"
 )
 
 // String implements the metric-label form (bounded set: active|idle|hibernated|
-// stopped — safe as a ksquad.mesh.processes.active label).
+// stopped|suspended — safe as a ksquad.mesh.processes.active label; suspended is
+// the Teleporter tier, dark unless a Teleporter host is wired, ADR-0035 §3b).
 func (s ProcState) String() string { return string(s) }
 
 // LifecycleConfig is the per-pool lifecycle knob set (chapter §6.2, D4.2). All
@@ -133,6 +142,11 @@ const (
 	// never produced in P1; part of the set so the S4 transition changes no
 	// schema.
 	SelectionWake RouteSelection = "wake"
+	// SelectionResume: a teleported (suspended) slot was restored via the
+	// host's Teleporter on first inbound traffic and re-routed to its new
+	// endpoint (ADR-0035 §3b, A′-PoC story S3). Produced only on a Teleporter
+	// host; part of the set so the teleport wiring changes no schema.
+	SelectionResume RouteSelection = "resume"
 )
 
 // SpawnSource is where a spawn came from (ksquad.mesh.spawn.source).

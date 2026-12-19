@@ -50,6 +50,13 @@ import (
 type Gateway struct {
 	cfg GatewayConfig
 
+	// tb is the OPTIONAL teleport bridge (ADR-0035 §3b, A′-PoC): non-nil only
+	// when the adapter's host implements Teleporter. Probed once at
+	// construction so the reaper/router guard is a cheap nil check, never a
+	// per-sweep type assertion. nil keeps every path on today's SIGSTOP/SIGCONT
+	// semantics (INV-4) — a non-Teleporter host is indistinguishable from today.
+	tb TeleportBridge
+
 	mu    sync.Mutex
 	procs []*gatewayProc
 	// started guards Start/Stop single-use.
@@ -176,6 +183,14 @@ type gatewayProc struct {
 	// runtimes bind model at launch, so rebind == respawn at the wake
 	// boundary, never mid-stream).
 	spawnedModel string
+	// suspendTok is the opaque SuspendToken persisted when the reaper
+	// teleported this slot out (ADR-0035 §3b, A′-PoC story S2). Non-nil exactly
+	// while state==StateSuspended; the router replays it through Resume on the
+	// next inbound traffic (S3) and clears it once the slot is resident again.
+	// nil on every non-Teleporter path (INV-4). This is the gateway's in-pod
+	// instance-store for the token; durable cross-restart persistence (OPEN-2)
+	// is out of SEAM-ONLY scope.
+	suspendTok *SuspendToken
 }
 
 // gatewayRegisterInterval is the default registration/heartbeat cadence.
@@ -225,7 +240,11 @@ func NewGateway(cfg GatewayConfig) (*Gateway, error) {
 	if cfg.RegisterURL != "" && (cfg.Team == "" || cfg.Role == "" || cfg.Pod == "") {
 		return nil, fmt.Errorf("mesh.NewGateway: Team, Role and Pod are required when registering (RegisterURL set)")
 	}
-	return &Gateway{cfg: cfg}, nil
+	g := &Gateway{cfg: cfg}
+	// Probe the optional Teleporter bridge once (ADR-0035 §3b). A nil bridge is
+	// the default and the only shape LocalHost/kube hosts ever present.
+	g.tb, _ = cfg.Adapter.(TeleportBridge)
+	return g, nil
 }
 
 // Start spawns the standing pool (Min children, each pre-loaded with the
@@ -361,6 +380,13 @@ func (g *Gateway) sweep(ctx context.Context) {
 		endpoint   string
 	}
 	var toHibernate []hibLeg
+	type suspendLeg struct {
+		p          *gatewayProc
+		h          Handle
+		endpointID string
+		endpoint   string
+	}
+	var toSuspend []suspendLeg
 	if !g.cfg.Lifecycle.AlwaysUp {
 		now := time.Now()
 		for _, p := range g.procs {
@@ -391,6 +417,21 @@ func (g *Gateway) sweep(ctx context.Context) {
 					continue
 				}
 				if g.cfg.Lifecycle.Hibernate && idle >= g.cfg.Lifecycle.IdleToHibernate {
+					// ADR-0035 §3b teleport density path (A′-PoC story S2): on a
+					// Teleporter host whose Teleportable(inst) says yes, FREE the
+					// worker (Suspend) instead of SIGSTOP freeze-in-place. Guarded
+					// so this augments — never replaces — the SIGSTOP arm below:
+					// a nil bridge (non-Teleporter host, INV-4) or a declined
+					// instance (dind, §4.3 / INV-5) falls straight through to the
+					// unchanged hibernate leg. Flip-first like the hibernate arm
+					// (the slot leaves IDLE under the mutex, unpickable until the
+					// router resumes it); the stale handle is kept so Resume can
+					// recover the slot's card/envelope.
+					if g.tb != nil && g.tb.Teleportable(p.handle) {
+						p.state = StateSuspended
+						toSuspend = append(toSuspend, suspendLeg{p: p, h: p.handle, endpointID: p.handle.ID(), endpoint: p.handle.Endpoint()})
+						continue
+					}
 					// Same flip-first discipline: the slot leaves IDLE under
 					// the mutex, and hibInFlight keeps the wake tier away
 					// until the SIGSTOP lands.
@@ -430,6 +471,30 @@ func (g *Gateway) sweep(ctx context.Context) {
 		g.cfg.Sink.OnLifecycle("lifecycle.hibernate", leg.endpointID, leg.endpoint, err)
 	}
 
+	for _, leg := range toSuspend {
+		g.cfg.Sink.OnLifecycle("lifecycle.suspend.start", leg.endpointID, leg.endpoint, nil)
+		tok, err := g.tb.Suspend(ctx, leg.h)
+		g.mu.Lock()
+		if err != nil {
+			// Fail-safe (story S2-AC4): a failed suspend must NEVER lose the
+			// run. The worker was not freed, so the slot is simply IDLE again
+			// (idleSince kept: the bound still holds, the next sweep retries) —
+			// exactly the SIGSTOP leg's revert discipline.
+			leg.p.state = StateIdle
+		} else {
+			// Worker freed; persist the opaque token so the router (S3) can
+			// replay it on the next inbound traffic for this logical slot.
+			t := tok
+			leg.p.suspendTok = &t
+		}
+		g.mu.Unlock()
+		if err != nil {
+			g.cfg.Sink.OnLifecycle("lifecycle.suspend.err", leg.endpointID, leg.endpoint, err)
+		} else {
+			g.cfg.Sink.OnLifecycle("lifecycle.suspend.ok", leg.endpointID, leg.endpoint, nil)
+		}
+	}
+
 	for _, leg := range toStop {
 		g.cfg.Sink.OnLifecycle("lifecycle.stop", leg.endpointID, leg.endpoint, nil)
 		if leg.fromHib {
@@ -452,13 +517,15 @@ func (g *Gateway) sweep(ctx context.Context) {
 		leg.p.recreating = false // the slot is now a clean recreate candidate
 		g.mu.Unlock()
 	}
-	if len(toStop) > 0 {
-		// Re-register immediately so the ingress prunes the stopped
-		// endpoints from coord.mesh_endpoint right away instead of waiting
-		// out the registry TTL (the registration POST carries only standing
-		// processes; the ingress PrunePod drops the rest). Hibernated
-		// processes stay standing and registered — routable via the wake
-		// tier (§5.3: prefer idle, then hibernated).
+	if len(toStop) > 0 || len(toSuspend) > 0 {
+		// Re-register immediately so the ingress prunes the stopped (and
+		// suspended — worker freed, endpoint stale) endpoints from
+		// coord.mesh_endpoint right away instead of waiting out the registry
+		// TTL (the registration POST carries only standing processes; the
+		// ingress PrunePod drops the rest). Hibernated processes stay standing
+		// and registered — routable via the wake tier (§5.3: prefer idle, then
+		// hibernated). A suspended slot re-enters registration when the router
+		// resumes it to a fresh endpoint (story S3).
 		if err := g.RegisterOnce(ctx); err != nil {
 			g.cfg.Sink.OnLifecycle("gateway.register", "", "", err)
 		}
@@ -575,13 +642,14 @@ type standingProc struct {
 }
 
 // standing snapshots the slots that currently hold a live process (everything
-// but STOPPED — the recreate-on-demand slots).
+// but STOPPED — the recreate-on-demand slots — and SUSPENDED, whose worker is
+// freed and whose endpoint is stale until the router resumes it, ADR-0035 §3b).
 func (g *Gateway) standing() []standingProc {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	out := make([]standingProc, 0, len(g.procs))
 	for _, p := range g.procs {
-		if p.state != StateStopped {
+		if p.state != StateStopped && p.state != StateSuspended {
 			out = append(out, standingProc{handle: p.handle, card: p.card})
 		}
 	}
@@ -728,6 +796,22 @@ func (g *Gateway) Route(ctx context.Context, target string, task a2a.Task) (Stre
 				}
 			}
 		}
+		if pick == nil && g.tb != nil {
+			// Teleporter resume tier (ADR-0035 §3b, story S3): a suspended slot
+			// had its worker freed; restore it on demand via Resume(token) to a
+			// (possibly new) endpoint — the §3a endpoint change. recreating is
+			// the single-flight guard (as for the stopped recreate tier): the
+			// first route claims the slot, a concurrent route cannot double-
+			// resume it.
+			for _, p := range g.procs {
+				if p.state == StateSuspended && !p.recreating && p.suspendTok != nil {
+					p.recreating = true
+					pick = p
+					selection = SelectionResume
+					break
+				}
+			}
+		}
 		if pick == nil && g.cfg.Max > g.cfg.Min {
 			// P1.3 saturation tiers (§5.3): grow standing toward Max, then
 			// transient cold-overflow at Max. Band-less pools (Max==Min)
@@ -750,6 +834,14 @@ func (g *Gateway) Route(ctx context.Context, target string, task a2a.Task) (Stre
 			pick.recreating = true
 			selection = SelectionOverflow
 		}
+		if pick.state == StateSuspended && !pick.recreating && pick.suspendTok != nil {
+			// Teleporter resume on first inbound traffic to the suspended slot
+			// (story S3). recreating single-flights it: a concurrent target
+			// route to the same slot is refused (ErrProcessBusy) and retries
+			// once the resume settles the slot resident.
+			pick.recreating = true
+			selection = SelectionResume
+		}
 		if pick.state == StateHibernated && !pick.hibInFlight && !pick.recreating {
 			selection = SelectionWake
 		}
@@ -765,7 +857,7 @@ func (g *Gateway) Route(ctx context.Context, target string, task a2a.Task) (Stre
 		g.mu.Unlock()
 		return nil, ErrNoIdleProcess
 	}
-	if pick.busy || pick.recreating && selection != SelectionOverflow {
+	if pick.busy || pick.recreating && selection != SelectionOverflow && selection != SelectionResume {
 		g.mu.Unlock()
 		return nil, ErrProcessBusy
 	}
@@ -774,6 +866,7 @@ func (g *Gateway) Route(ctx context.Context, target string, task a2a.Task) (Stre
 	pick.lastUsed = time.Now()
 	handle := pick.handle
 	needRecreate := selection == SelectionOverflow
+	needResume := selection == SelectionResume
 	// S4 rebind-at-wake (X5, ISI-5831): runtimes bind model at launch, so a
 	// wake whose envelope model DRIFTED since the process was spawned is a
 	// respawn from the CURRENT envelope — never a mid-stream rebind, and
@@ -787,7 +880,36 @@ func (g *Gateway) Route(ctx context.Context, target string, task a2a.Task) (Stre
 	slot := pick
 	g.mu.Unlock()
 
-	if needRecreate {
+	if needResume {
+		// Teleporter resume + re-route (ADR-0035 §3a/§3b, story S3): restore
+		// the suspended slot and re-read Endpoint() off the FRESH handle — the
+		// endpoint MAY differ, and the pre-suspend endpoint is never cached
+		// downstream. recreating cleared first (single-flight released).
+		var err error
+		handle, err = g.resumeSlot(ctx, slot)
+		g.mu.Lock()
+		slot.recreating = false
+		g.mu.Unlock()
+		if err != nil {
+			// Fail-safe (story S3-AC3): the SuspendToken is RETAINED (resumeSlot
+			// clears it only on success) and the slot returns to SUSPENDED so a
+			// re-drive retries; the caller gets a retryable error, never a
+			// silent hang. The busy flag set above must not leak a phantom
+			// ACTIVE.
+			g.mu.Lock()
+			slot.busy = false
+			if slot.state == StateActive {
+				slot.state = StateSuspended
+			}
+			g.mu.Unlock()
+			return nil, err
+		}
+		// The restored process takes this task immediately: ACTIVE until the
+		// stream settles and release() flips it back to IDLE.
+		g.mu.Lock()
+		slot.state = StateActive
+		g.mu.Unlock()
+	} else if needRecreate {
 		var err error
 		handle, err = g.recreateSlot(ctx, slot)
 		g.mu.Lock()
@@ -1013,6 +1135,41 @@ func (g *Gateway) recreateSlot(ctx context.Context, slot *gatewayProc) (Handle, 
 	return nh, nil
 }
 
+// resumeSlot restores a suspended slot via the host's Teleporter (ADR-0035
+// §3b, story S3): it replays the persisted SuspendToken through the bridge's
+// Resume, which returns a FRESH handle whose Endpoint() MAY differ (§3a — the
+// re-route), registers it at the seam for the card, and clears the token so the
+// slot is resident again (S3-AC5). On failure the token is left intact for a
+// retry (S3-AC3). The returned handle is what the caller re-routes to — the
+// pre-suspend endpoint is never reused.
+func (g *Gateway) resumeSlot(ctx context.Context, slot *gatewayProc) (Handle, error) {
+	g.mu.Lock()
+	tok := slot.suspendTok
+	prev := slot.handle
+	g.mu.Unlock()
+	if tok == nil {
+		return nil, fmt.Errorf("mesh: resume slot with no suspend token")
+	}
+	nh, err := g.tb.Resume(ctx, prev, *tok)
+	if err != nil {
+		return nil, fmt.Errorf("mesh: resume from suspend token: %w", err)
+	}
+	// Register at the seam returns the card the restored process serves — the
+	// authoritative capability contract, exactly like the recreate path.
+	card, err := g.cfg.Adapter.Register(ctx, nh)
+	if err != nil {
+		_ = g.cfg.Adapter.Stop(ctx, nh)
+		return nil, fmt.Errorf("mesh: register resumed process: %w", err)
+	}
+	g.mu.Lock()
+	slot.handle = nh // re-read Endpoint() off this — the §3a re-route
+	slot.card = card
+	slot.idleSince = time.Now()
+	slot.suspendTok = nil // token cleared: slot resident again (S3-AC5)
+	g.mu.Unlock()
+	return nh, nil
+}
+
 // observeRoute reports the routing decision to the observer (no-op without
 // one). Called with the dispatch request's ctx so the observer's span nests
 // under the run trace (§8.2).
@@ -1078,6 +1235,12 @@ func (g *Gateway) Stop(ctx context.Context) error {
 	var firstErr error
 	for _, p := range procs {
 		if p.state == StateStopped {
+			continue
+		}
+		if p.state == StateSuspended {
+			// Worker already freed to the host's checkpoint store (ADR-0035
+			// §3b): no live process to terminate. The snapshot's lifecycle is
+			// the host's, reclaimed by its own GC — not this teardown path.
 			continue
 		}
 		if p.state == StateHibernated {
