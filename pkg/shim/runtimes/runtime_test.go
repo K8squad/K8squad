@@ -245,3 +245,18 @@ func redact(env []string, secret string) []string {
 	}
 	return out
 }
+
+// TestGetResolvesImageBakedRuntimeAliases (ISI-8457): ksquad-shim-claude
+// bakes ENV RUNTIME=claude (the Dockerfile.shim cli-claude stage name)
+// while the registry keys AgentRuntime.spec.type ("claude-code"). An
+// unstamped sandbox pod falls back to ENV RUNTIME, so Get("claude") must
+// resolve to the claude-code shim instead of failing dispatch closed.
+func TestGetResolvesImageBakedRuntimeAliases(t *testing.T) {
+	rt, err := Get("claude")
+	if err != nil {
+		t.Fatalf("Get(claude) = %v, want the claude-code shim", err)
+	}
+	if got, want := rt.Type(), "claude-code"; got != want {
+		t.Fatalf("Get(claude).Type() = %q, want %q", got, want)
+	}
+}
