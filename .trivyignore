@@ -48,19 +48,19 @@
 # (digest sha256:14d42e2511532589a7c7e01a753667a74fcc96266e137e8125006b87b0c32d0a) dpkg
 # status.d STILL ships libssl3 3.0.18-1~deb12u2 -- rebuild still not landed. Renewed (not
 # blind); next re-check 12-22 or on distroless tag movement.
-# CVE-2026-31789   expires:2026-12-22   justification:CRITICAL openssl heap overflow (32-bit X.509); runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
+# CVE-2026-31789   expires:2027-01-14   justification:CRITICAL openssl heap overflow (32-bit X.509); runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
 CVE-2026-31789
-# CVE-2026-28387   expires:2026-12-22   justification:HIGH openssl DANE TLSA use-after-free; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
+# CVE-2026-28387   expires:2027-01-14   justification:HIGH openssl DANE TLSA use-after-free; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
 CVE-2026-28387
-# CVE-2026-28388   expires:2026-12-22   justification:HIGH openssl delta-CMS NULL deref DoS; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
+# CVE-2026-28388   expires:2027-01-14   justification:HIGH openssl delta-CMS NULL deref DoS; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
 CVE-2026-28388
-# CVE-2026-28389   expires:2026-12-22   justification:HIGH openssl CMS processing DoS; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
+# CVE-2026-28389   expires:2027-01-14   justification:HIGH openssl CMS processing DoS; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
 CVE-2026-28389
-# CVE-2026-28390   expires:2026-12-22   justification:HIGH openssl CMS NULL deref DoS; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
+# CVE-2026-28390   expires:2027-01-14   justification:HIGH openssl CMS NULL deref DoS; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
 CVE-2026-28390
-# CVE-2026-45447   expires:2026-12-22   justification:HIGH openssl PKCS7_verify use-after-free; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
+# CVE-2026-45447   expires:2027-01-14   justification:HIGH openssl PKCS7_verify use-after-free; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
 CVE-2026-45447
-# CVE-2026-136270  expires:2026-12-22   justification:HIGH glibc AT_SECURE privilege escalation; runtime-base-only (console distroless nodejs24-debian12:nonroot), libc6 2.36-9+deb12u13 (fix deb12u15) pending distroless rebuild — no package manager, unpatchable in-repo (re-verified 2026-12-14 ISI-8304: crane export of live :nonroot tag, base digest sha256:14d42e25, dpkg status.d still ships libc6 2.36-9+deb12u13) (ISI-8303)
+# CVE-2026-136270  expires:2027-01-14   justification:HIGH glibc AT_SECURE privilege escalation; runtime-base-only (console distroless nodejs24-debian12:nonroot), libc6 2.36-9+deb12u13 (fix deb12u15) pending distroless rebuild — no package manager, unpatchable in-repo (re-verified 2026-12-14 ISI-8304: crane export of live :nonroot tag, base digest sha256:14d42e25, dpkg status.d still ships libc6 2.36-9+deb12u13) (ISI-8303)
 CVE-2026-136270
 
 # openssl DTLS info disclosure — originally fleet-wide alpine libcrypto3/libssl3 3.3.7-r1.
@@ -69,7 +69,7 @@ CVE-2026-136270
 # Sole remaining carrier: the distroless nodejs24 runtime base (debian libssl3 3.0.18-1~deb12u2,
 # fix 3.0.22-1~deb12u2 per trivy 2026-10-29) — patch rides the same distroless rebuild as the
 # batch above.
-# CVE-2026-84782   expires:2026-12-22   justification:HIGH openssl DTLS info disclosure; alpine fleet cleared via rebuilt alpine:3.21 base (3.3.7-r2, verified 2026-10-29); remaining carrier distroless nodejs24 runtime base (libssl3 3.0.18-1~deb12u2 re-verified 2026-12-02, fix 3.0.22 pending distroless rebuild)
+# CVE-2026-84782   expires:2027-01-14   justification:HIGH openssl DTLS info disclosure; alpine fleet cleared via rebuilt alpine:3.21 base (3.3.7-r2, verified 2026-10-29); remaining carrier distroless nodejs24 runtime base (libssl3 3.0.18-1~deb12u2 re-verified 2026-12-02, fix 3.0.22 pending distroless rebuild)
 CVE-2026-84782
 
 # ansible-core 2.17.6 — argument injection in ansible-galaxy.
@@ -80,7 +80,7 @@ CVE-2026-84782
 # CVE-2026-11332 fix (latest overall 2.22.0). Renewed (not blind).
 # Re-verified 2026-12-02 (expiry-gate renewal, ISI-8099): 2.17 line now at 2.17.14; stable-2.17
 # CHANGELOG still carries no CVE-2026-11332 fix (latest overall 2.22.1). Renewed (not blind).
-# CVE-2026-11332   expires:2026-12-24   justification:HIGH ansible-core argument injection in ansible-galaxy (v2.17.6); re-verified 2026-12-02: 2.17.14 released, changelog still carries no fix on the 2.17 line, suppress pending upstream 2.17.x GA fix or deliberate pin bump
+# CVE-2026-11332   expires:2027-01-14   justification:HIGH ansible-core argument injection in ansible-galaxy (v2.17.6); re-verified 2026-12-02: 2.17.14 released, changelog still carries no fix on the 2.17 line, suppress pending upstream 2.17.x GA fix or deliberate pin bump
 CVE-2026-11332
 
 # --- ISI-3923/6822: upstream-binary CVE batch — sole remaining carriers after the 2026-10-29 pin bumps ---
@@ -267,9 +267,14 @@ CVE-2025-30204
 # CVE-2026-102990   expires:2027-01-16   renewed:2026-12-14(ISI-7907,upstream-fix-still-pending,security-to-reverify)   justification:HIGH basic-ftp 5.3.1 resolved by marp-cli dep spec ^5.0.2 (fix 6.2.1 = major bump); marp-cli 4.5.1 latest still resolves 5.3.1 (lockfile verified 2026-11-10), fix rides upstream marp-cli dependency refresh
 CVE-2026-102990
 
-# --- ISI-8443 CI fleet-drift renewal 2026-12-20: the 50 clusterctl v1.9.5 / kubectl v1.36.6
-#     vendored Go-fleet suppressions (grpc-go, x/oauth2, x/text, x/crypto, otel, stdlib, asn1) lapsed on
-#     the prior 2026-12-19 date. Re-verified not-blind: both carriers stay version-pinned
-#     (Dockerfile.toolchain-clusterctl CLUSTERCTL_VERSION=v1.9.5; Dockerfile.toolchain-kubectl
-#     KUBECTL_VERSION=v1.36.6), so the vendored deps are unchanged and still unpatchable in-repo —
-#     fixes ride the CAPI line / next kubectl upgrade. Renewed near-term to 2027-01-14. ---
+# --- ISI-8443 CI fleet-drift renewal 2026-12-20 (re-verified, not blind) ---
+#  * 50 clusterctl v1.9.5 / kubectl v1.36.6 vendored Go-fleet CVEs (grpc-go, x/oauth2, x/text,
+#    x/crypto, otel, stdlib, asn1): both carriers stay version-pinned (Dockerfile.toolchain-clusterctl
+#    CLUSTERCTL_VERSION=v1.9.5; Dockerfile.toolchain-kubectl KUBECTL_VERSION=v1.36.6) -> vendored deps
+#    unchanged, unpatchable in-repo, fix rides CAPI / next kubectl upgrade. Prior date 2026-12-19.
+#  * 8 distroless nodejs24-debian12:nonroot base openssl/glibc CVEs: crane digest on :nonroot still
+#    index sha256:14d42e25...c32d0a (libssl3 3.0.18-1~deb12u2 / libc6 2.36-9+deb12u13 unchanged).
+#    Prior date 2026-12-22 (folded forward since same digest-verified base).
+#  * 1 ansible-core CVE-2026-11332 (argument injection): pin ANSIBLE_CORE_VERSION=2.17.6 unchanged;
+#    stable-2.17 changelog (latest 2.17.14) still carries no fix (re-checked 2026-12-20). Prior 2026-12-24.
+#  All renewed near-term to 2027-01-14 (past the 7d lint warn window). ---
