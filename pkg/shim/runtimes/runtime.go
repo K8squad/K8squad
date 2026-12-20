@@ -32,6 +32,7 @@ import (
 	"sort"
 	"sync"
 
+	apiv1alpha1 "github.com/K8squad/K8squad/api/v1alpha1"
 	"github.com/K8squad/K8squad/pkg/a2a"
 	"github.com/K8squad/K8squad/pkg/capability"
 )
@@ -218,6 +219,30 @@ var (
 	registry = map[string]Runtime{}
 )
 
+// runtimeAliases maps type names that legitimately reach Get but are not
+// registry keys onto their registered shim types (ISI-8457). The
+// ksquad-shim-* images bake the Dockerfile.shim RUNTIME build-arg (the
+// cli-<runtime> stage name - "claude" on ksquad-shim-claude) into ENV
+// RUNTIME, while the registry keys the conformant AgentRuntime.spec.type
+// ("claude-code"). A sandbox pod the operator does not stamp
+// KSQUAD_RUNTIME_TYPE onto (the dynamically created claude-lane pod)
+// falls back to ENV RUNTIME and asks Get for "claude"; dispatch must
+// resolve rather than 500. The alias set stays a closed, reviewed map:
+// anything unmapped still fails closed below.
+var runtimeAliases = map[string]string{
+	"claude": apiv1alpha1.RuntimeTypeClaudeCode,
+}
+
+// canonicalType resolves an alias onto its registered type; unknown names
+// pass through unchanged so Get's fail-closed error still names exactly
+// what the caller asked for.
+func canonicalType(runtimeType string) string {
+	if canonical, ok := runtimeAliases[runtimeType]; ok {
+		return canonical
+	}
+	return runtimeType
+}
+
 // Register adds rt to the process-wide registry keyed on rt.Type(). It panics
 // on a duplicate or empty type — both are programmer errors caught at init.
 func Register(rt Runtime) {
@@ -239,7 +264,7 @@ func Register(rt Runtime) {
 func Get(runtimeType string) (Runtime, error) {
 	regMu.RLock()
 	defer regMu.RUnlock()
-	rt, ok := registry[runtimeType]
+	rt, ok := registry[canonicalType(runtimeType)]
 	if !ok {
 		return nil, fmt.Errorf("runtimes: no shim registered for runtime type %q", runtimeType)
 	}
