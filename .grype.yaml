@@ -95,6 +95,92 @@ ignore:
   - vulnerability: CVE-2026-4046
   # CVE-2026-4437  expires:2027-01-21  justification:HIGH glibc; fix 2.36-9+deb12u14; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12
   - vulnerability: CVE-2026-4437
+  # --- ISI-8487 (F1): clusterctl v1.9.5 static binary — vendored Go-module advisories (grype GO-*/GHSA-* keyed) ---
+  # Grype-lane mirror of the clusterctl block in .trivyignore (which is CVE-keyed; grype keys these
+  # same advisories as GO-*/GHSA-*, so the CVE lines never matched here — F1 zero-coverage). Scanned
+  # clusterctl-linux-amd64 v1.9.5 with grype 0.124.0 (DB v6.1.11 2026-12-21): 39 distinct High/Critical
+  # fixed-available advisories, all below. clusterctl v1.9.5 is a static Go binary compiled with
+  # go1.22.12 (x/net 0.33.0, x/crypto 0.31.0, x/text 0.21.0, grpc 1.65.1) — not rebuildable in-repo;
+  # CAPI 1.9 is EOL, durable fix is a breaking clusterctl line upgrade tracked separately. Expiry held
+  # in parity with the .trivyignore clusterctl date (2027-01-14, re-verified 2026-10-29 ISI-6822).
+  # GHSA-2v4p-qf9q-27wj  expires:2027-01-14  justification:HIGH google.golang.org/grpc v1.65.1 (fix 1.82.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GHSA-2v4p-qf9q-27wj
+  # GHSA-hrxh-6v49-42gf  expires:2027-01-14  justification:HIGH google.golang.org/grpc v1.65.1 (fix 1.82.1); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GHSA-hrxh-6v49-42gf
+  # GHSA-p77j-4mvh-x3m3  expires:2027-01-14  justification:CRITICAL google.golang.org/grpc v1.65.1 (fix 1.79.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GHSA-p77j-4mvh-x3m3
+  # GHSA-vp52-pcj8-j9qc  expires:2027-01-14  justification:HIGH google.golang.org/grpc v1.65.1 (fix 1.83.1); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GHSA-vp52-pcj8-j9qc
+  # GO-2025-3563  expires:2027-01-14  justification:CRITICAL stdlib go1.22.12 (fix 1.23.8, 1.24.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2025-3563
+  # GO-2025-4006  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.24.8, 1.25.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2025-4006
+  # GO-2025-4007  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.24.9, 1.25.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2025-4007
+  # GO-2025-4009  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.24.8, 1.25.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2025-4009
+  # GO-2025-4013  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.24.8, 1.25.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2025-4013
+  # GO-2025-4155  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.24.11, 1.25.5); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2025-4155
+  # GO-2026-4337  expires:2027-01-14  justification:CRITICAL stdlib go1.22.12 (fix 1.24.13, 1.25.7, 1.26.0-rc.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-4337
+  # GO-2026-4341  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.24.12, 1.25.6); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-4341
+  # GO-2026-4601  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.8, 1.26.1); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-4601
+  # GO-2026-4870  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.9, 1.26.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-4870
+  # GO-2026-4918  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.53.0, 1.25.10, 1.26.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-4918
+  # GO-2026-4946  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.9, 1.26.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-4946
+  # GO-2026-4947  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.9, 1.26.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-4947
+  # GO-2026-4971  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.10, 1.26.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-4971
+  # GO-2026-4977  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.10, 1.26.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-4977
+  # GO-2026-4981  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.10, 1.26.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-4981
+  # GO-2026-4986  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.10, 1.26.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-4986
+  # GO-2026-5026  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.57.0, 1.25.13, 1.26.6, 1.27.0-rc.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-5026
+  # GO-2026-5037  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.11, 1.26.4); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-5037
+  # GO-2026-5038  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.11, 1.26.4); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-5038
+  # GO-2026-5970  expires:2027-01-14  justification:HIGH golang.org/x/text v0.21.0 (fix 0.39.0); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-5970
+  # GO-2026-5972  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.13, 1.26.6, 1.27.0-rc.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-5972
+  # GO-2026-6088  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.13, 1.26.6, 1.27.0-rc.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-6088
+  # GO-2026-6090  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.13, 1.26.6, 1.27.0-rc.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-6090
+  # GO-2026-6603  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.60.0, 1.26.9); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-6603
+  # GO-2026-6605  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.9, 1.27.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-6605
+  # GO-2026-6607  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.9, 1.27.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-6607
+  # GO-2026-6608  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.9, 1.27.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-6608
+  # GO-2026-6610  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.60.0, 1.26.9); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-6610
+  # GO-2026-6611  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.60.0, 1.26.9); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-6611
+  # GO-2026-6612  expires:2027-01-14  justification:CRITICAL golang.org/x/net v0.33.0 (fix 0.60.0, 1.26.9); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-6612
+  # GO-2026-6613  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.9, 1.27.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-6613
+  # GO-2026-6617  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.60.0, 1.26.9); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-6617
+  # GO-2026-7037  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.12, 1.27.5); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-7037
+  # GO-2026-7051  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.64.0, 1.26.12); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487 grype-lane mirror of .trivyignore)
+  - vulnerability: GO-2026-7051
 
 # Re-verified 2026-12-20 (ISI-8443 CI fleet-drift): crane digest gcr.io/distroless/nodejs24-debian12:nonroot
 # returns index sha256:14d42e25...c32d0a + amd64 sha256:6c75c6e4...c60dc0 — byte-identical to 2026-11-10/11-25,
