@@ -37,25 +37,45 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # A vulnerability id token: CVE-…, GHSA-…, GO-…, or a bare Trivy numeric/AVD id.
 ID_RE = re.compile(r"(CVE-\d{4}-\d+|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}|GO-\d{4}-\d+|AVD-[A-Z0-9-]+|\b\d{4,7}\b)")
 
+# The structured (non-bare-number) id forms. Used for the comment-id↔entry-id parity check
+# (ISI-8487, cursor #1154 C4a) where matching bare numbers against a comment could collide with
+# the expiry date's digits; a Trivy bare-numeric entry simply skips that cross-check.
+STRUCTURED_ID_RE = re.compile(r"CVE-\d{4}-\d+|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}|GO-\d{4}-\d+|AVD-[A-Z0-9-]+")
+
+# Matches a .grype.yaml `vulnerability:` rule key whether it is the list item's first key
+# (`- vulnerability: CVE-…`) or a later key under a multi-key rule (`    vulnerability: CVE-…`
+# beneath `- fix-state: fixed`). Anchoring only on `^-` (cursor #1154 C3) let a non-first-key
+# rule slip the gate entirely — unjustified, undated, and invisible to the parity pass.
+GRYPE_ENTRY_RE = re.compile(r"^-?\s*(vulnerability|vulnerabilities):")
+
 # Per-file shape. `entry_re` identifies a live suppression line:
 #   * .trivyignore keeps its stricter "any stray non-comment line is an entry" reading (None).
-#   * .grype.yaml entries are the "- vulnerability:" ignore rules, so YAML keys (ignore:, future
+#   * .grype.yaml entries are the "vulnerability:" ignore rules, so YAML keys (ignore:, future
 #     config) are structurally skipped.
 FILES = [
     (".trivyignore", None),
-    (".grype.yaml", re.compile(r"^[-:]\s*(vulnerability|vulnerabilities):")),
+    (".grype.yaml", GRYPE_ENTRY_RE),
 ]
 
 
 def _entry_id(line):
     """Extract the vulnerability id from a live entry line, or None if it carries no id.
 
-    .grype.yaml entries read `- vulnerability: CVE-…`; .trivyignore entries are the bare id.
+    .grype.yaml entries read `vulnerability: CVE-…` (optionally list-prefixed); .trivyignore
+    entries are the bare id.
     """
-    m = re.match(r"[-:]\s*vulnerabilit(?:y|ies):\s*(\S+)", line)
+    m = re.match(r"-?\s*vulnerabilit(?:y|ies):\s*(\S+)", line)
     token = m.group(1) if m else line.split()[0] if line.split() else ""
     idm = ID_RE.search(token)
     return idm.group(1) if idm else None
+
+
+def _comment_id(comment):
+    """The structured id a justification comment is about, or None."""
+    if not comment:
+        return None
+    m = STRUCTURED_ID_RE.search(comment)
+    return m.group(0) if m else None
 
 
 def lint_file(path, entry_re, today, text=None):
@@ -102,6 +122,9 @@ def lint_file(path, entry_re, today, text=None):
                     file_warnings.append(f"{path} line {i}: entry expires on {d} (within 7 days) — renew before it gates the fleet")
             continue
         if not line:
+            # A blank line breaks the "directly above" relationship: a justification comment does
+            # not reach an entry separated from it by whitespace (cursor #1154 C4b).
+            prev_comment = None
             continue
         if entry_re is not None and not entry_re.match(line):
             continue
@@ -115,6 +138,16 @@ def lint_file(path, entry_re, today, text=None):
         else:
             expires = EXPIRES_RE.search(prev_comment).group(1)
         vuln_id = _entry_id(line)
+        # The justification must be about THIS id — a renewal must not carry a comment forward
+        # whose id (and reasoning) is for a different CVE (cursor #1154 C4a). Only compared when
+        # both sides carry a structured id, so Trivy bare-numeric entries are exempt.
+        if vuln_id is not None and STRUCTURED_ID_RE.fullmatch(vuln_id):
+            cid = _comment_id(prev_comment)
+            if cid is not None and cid != vuln_id:
+                file_errors.append(
+                    f"{path} line {i}: entry '{vuln_id}' sits under a justification written for "
+                    f"a different id '{cid}' — the comment must name the id it suppresses"
+                )
         if vuln_id is not None:
             entries.append((vuln_id, i, expires))
         # ISI-8487 F3: consume the justification — it belongs to THIS entry only. Without this
@@ -124,7 +157,14 @@ def lint_file(path, entry_re, today, text=None):
 
 
 def cross_file_parity(per_file_entries):
-    """ISI-8487 F2: a vuln id suppressed in >1 file must hold the same expires: date everywhere."""
+    """ISI-8487 F2: a vuln id must hold ONE expires: date everywhere it is suppressed.
+
+    Any disagreement is an error, whether the two entries live in different files (the ISI-8470
+    mirror-desync class) or in the same file twice (cursor #1154 C5-1 — no same-file exemption).
+    ISO dates sort lexically, so the error nudges the renewal toward the EARLIER date: restoring
+    parity by pushing the earlier date forward silently extends a live suppression on bookkeeping
+    rather than re-verification, which is exactly what produced the #1151 desync (cursor #1154 C5-2).
+    """
     errors = []
     seen = {}  # id -> (path, line, expires)
     for path, entries in per_file_entries:
@@ -133,12 +173,14 @@ def cross_file_parity(per_file_entries):
                 continue  # already flagged as undated by lint_file
             if vuln_id in seen:
                 o_path, o_line, o_expires = seen[vuln_id]
-                if o_path != path and o_expires != expires:
+                if o_expires != expires:
+                    earlier = min(o_expires, expires)
                     errors.append(
-                        f"cross-file expiry desync for {vuln_id}: "
+                        f"expiry desync for {vuln_id}: "
                         f"{o_path} line {o_line} expires:{o_expires} vs "
-                        f"{path} line {line_no} expires:{expires} — the two escape hatches must "
-                        f"renew the same id to the same date"
+                        f"{path} line {line_no} expires:{expires} — every suppression of an id must "
+                        f"share one date; renew both to the earlier date ({earlier}) unless each "
+                        f"carrier was independently re-verified to the later one"
                     )
             else:
                 seen[vuln_id] = (path, line_no, expires)
@@ -163,9 +205,8 @@ def main(argv):
     if len(argv) > 1:
         # Explicit paths: apply the .grype.yaml entry shape to *.yaml/*.yml, trivyignore reading
         # otherwise, so ad-hoc invocations lint the right way.
-        grype_re = re.compile(r"^[-:]\s*(vulnerability|vulnerabilities):")
         files = [
-            (p, grype_re if p.endswith((".yaml", ".yml")) else None)
+            (p, GRYPE_ENTRY_RE if p.endswith((".yaml", ".yml")) else None)
             for p in argv[1:]
         ]
     else:
