@@ -54,9 +54,9 @@ ignore:
   - vulnerability: CVE-2026-34182
   # CVE-2026-75803  expires:2027-01-21  justification:CRITICAL openssl; fix 3.0.22-1~deb12u1; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12
   - vulnerability: CVE-2026-75803
-  # CVE-2026-31789  expires:2027-01-21  justification:CRITICAL openssl heap overflow (32-bit X.509); fix 3.0.19-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
+  # CVE-2026-31789  expires:2027-01-14  justification:CRITICAL openssl heap overflow (32-bit X.509); fix 3.0.19-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
   - vulnerability: CVE-2026-31789
-  # CVE-2026-45447  expires:2027-01-21  justification:HIGH openssl PKCS7_verify use-after-free; fix 3.0.20-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
+  # CVE-2026-45447  expires:2027-01-14  justification:HIGH openssl PKCS7_verify use-after-free; fix 3.0.20-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
   - vulnerability: CVE-2026-45447
   # CVE-2026-63076  expires:2027-01-21  justification:HIGH openssl; fix 3.0.22-1~deb12u1; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12
   - vulnerability: CVE-2026-63076
@@ -64,19 +64,19 @@ ignore:
   - vulnerability: CVE-2026-31790
   # CVE-2026-34180  expires:2027-01-21  justification:HIGH openssl; fix 3.0.20-1~deb12u2; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12
   - vulnerability: CVE-2026-34180
-  # CVE-2026-28388  expires:2027-01-21  justification:HIGH openssl delta-CMS NULL deref DoS; fix 3.0.19-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
+  # CVE-2026-28388  expires:2027-01-14  justification:HIGH openssl delta-CMS NULL deref DoS; fix 3.0.19-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
   - vulnerability: CVE-2026-28388
   # CVE-2026-63072  expires:2027-01-21  justification:HIGH openssl; fix 3.0.22-1~deb12u1; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12
   - vulnerability: CVE-2026-63072
-  # CVE-2026-84782  expires:2027-01-21  justification:HIGH openssl DTLS info disclosure; fix 3.0.22-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
+  # CVE-2026-84782  expires:2027-01-14  justification:HIGH openssl DTLS info disclosure; fix 3.0.22-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
   - vulnerability: CVE-2026-84782
   # CVE-2026-7383  expires:2027-01-21  justification:HIGH openssl; fix 3.0.20-1~deb12u2; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12
   - vulnerability: CVE-2026-7383
-  # CVE-2026-28389  expires:2027-01-21  justification:HIGH openssl CMS processing DoS; fix 3.0.19-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
+  # CVE-2026-28389  expires:2027-01-14  justification:HIGH openssl CMS processing DoS; fix 3.0.19-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
   - vulnerability: CVE-2026-28389
-  # CVE-2026-28390  expires:2027-01-21  justification:HIGH openssl CMS NULL deref DoS; fix 3.0.20-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
+  # CVE-2026-28390  expires:2027-01-14  justification:HIGH openssl CMS NULL deref DoS; fix 3.0.20-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
   - vulnerability: CVE-2026-28390
-  # CVE-2026-28387  expires:2027-01-21  justification:HIGH openssl DANE TLSA use-after-free; fix 3.0.19-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
+  # CVE-2026-28387  expires:2027-01-14  justification:HIGH openssl DANE TLSA use-after-free; fix 3.0.19-1~deb12u2; runtime-base-only, patch pending distroless rebuild (mirrors .trivyignore)
   - vulnerability: CVE-2026-28387
   # CVE-2026-9076  expires:2027-01-21  justification:HIGH openssl; fix 3.0.20-1~deb12u2; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12
   - vulnerability: CVE-2026-9076

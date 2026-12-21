@@ -48,17 +48,17 @@
 # (digest sha256:14d42e2511532589a7c7e01a753667a74fcc96266e137e8125006b87b0c32d0a) dpkg
 # status.d STILL ships libssl3 3.0.18-1~deb12u2 -- rebuild still not landed. Renewed (not
 # blind); next re-check 12-22 or on distroless tag movement.
-# CVE-2026-31789   expires:2027-01-21   renewed:2026-12-20(ISI-8470,mirror-align-to-grype-2027-01-21)   justification:CRITICAL openssl heap overflow (32-bit X.509); runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
+# CVE-2026-31789   expires:2027-01-14   justification:CRITICAL openssl heap overflow (32-bit X.509); runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
 CVE-2026-31789
-# CVE-2026-28387   expires:2027-01-21   renewed:2026-12-20(ISI-8470,mirror-align-to-grype-2027-01-21)   justification:HIGH openssl DANE TLSA use-after-free; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
+# CVE-2026-28387   expires:2027-01-14   justification:HIGH openssl DANE TLSA use-after-free; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
 CVE-2026-28387
-# CVE-2026-28388   expires:2027-01-21   renewed:2026-12-20(ISI-8470,mirror-align-to-grype-2027-01-21)   justification:HIGH openssl delta-CMS NULL deref DoS; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
+# CVE-2026-28388   expires:2027-01-14   justification:HIGH openssl delta-CMS NULL deref DoS; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
 CVE-2026-28388
-# CVE-2026-28389   expires:2027-01-21   renewed:2026-12-20(ISI-8470,mirror-align-to-grype-2027-01-21)   justification:HIGH openssl CMS processing DoS; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
+# CVE-2026-28389   expires:2027-01-14   justification:HIGH openssl CMS processing DoS; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
 CVE-2026-28389
-# CVE-2026-28390   expires:2027-01-21   renewed:2026-12-20(ISI-8470,mirror-align-to-grype-2027-01-21)   justification:HIGH openssl CMS NULL deref DoS; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
+# CVE-2026-28390   expires:2027-01-14   justification:HIGH openssl CMS NULL deref DoS; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
 CVE-2026-28390
-# CVE-2026-45447   expires:2027-01-21   renewed:2026-12-20(ISI-8470,mirror-align-to-grype-2027-01-21)   justification:HIGH openssl PKCS7_verify use-after-free; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
+# CVE-2026-45447   expires:2027-01-14   justification:HIGH openssl PKCS7_verify use-after-free; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12 (re-verified 2026-12-02: base digest sha256:14d42e25, still libssl3 3.0.18-1~deb12u2)
 CVE-2026-45447
 # CVE-2026-136270  expires:2027-01-14   justification:HIGH glibc AT_SECURE privilege escalation; runtime-base-only (console distroless nodejs24-debian12:nonroot), libc6 2.36-9+deb12u13 (fix deb12u15) pending distroless rebuild — no package manager, unpatchable in-repo (re-verified 2026-12-14 ISI-8304: crane export of live :nonroot tag, base digest sha256:14d42e25, dpkg status.d still ships libc6 2.36-9+deb12u13) (ISI-8303)
 CVE-2026-136270
@@ -69,7 +69,7 @@ CVE-2026-136270
 # Sole remaining carrier: the distroless nodejs24 runtime base (debian libssl3 3.0.18-1~deb12u2,
 # fix 3.0.22-1~deb12u2 per trivy 2026-10-29) — patch rides the same distroless rebuild as the
 # batch above.
-# CVE-2026-84782   expires:2027-01-21   renewed:2026-12-20(ISI-8470,mirror-align-to-grype-2027-01-21)   justification:HIGH openssl DTLS info disclosure; alpine fleet cleared via rebuilt alpine:3.21 base (3.3.7-r2, verified 2026-10-29); remaining carrier distroless nodejs24 runtime base (libssl3 3.0.18-1~deb12u2 re-verified 2026-12-02, fix 3.0.22 pending distroless rebuild)
+# CVE-2026-84782   expires:2027-01-14   justification:HIGH openssl DTLS info disclosure; alpine fleet cleared via rebuilt alpine:3.21 base (3.3.7-r2, verified 2026-10-29); remaining carrier distroless nodejs24 runtime base (libssl3 3.0.18-1~deb12u2 re-verified 2026-12-02, fix 3.0.22 pending distroless rebuild)
 CVE-2026-84782
 
 # ansible-core 2.17.6 — argument injection in ansible-galaxy.
