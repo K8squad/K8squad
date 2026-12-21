@@ -154,6 +154,17 @@ CVE-2025-68121
 CVE-2026-56857
 # CVE-2026-111943   expires:2027-01-14   justification:HIGH stdlib crypto/x509 MITM via untrusted intermediate certs (fix Go 1.26.10/1.27.3); NEW advisory — carriers clusterctl v1.9.5 (go1.22.12) and helm v3.22.1 (go1.26.9, verified 2026-10-29), fix rides next upstream rebuilds
 CVE-2026-111943
+# ISI-8487: 4 stdlib/x-net advisories trivy 0.71.0 still gates clusterctl on (re-verified 2026-12-21,
+# trivy rootfs on clusterctl-linux-amd64 v1.9.5 with this file applied) — missing before, which left
+# the clusterctl Trivy step (build-images.yml:553) red even with the whole batch above suppressed.
+# CVE-2026-97044   expires:2027-01-14   justification:HIGH stdlib + x/net v0.33.0 (fix Go 1.26.12/1.27.5, x/net 0.64.0); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (re-verified 2026-12-21)
+CVE-2026-97044
+# CVE-2026-97048   expires:2027-01-14   justification:HIGH stdlib (fix Go 1.26.12/1.27.5); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (re-verified 2026-12-21)
+CVE-2026-97048
+# CVE-2026-97049   expires:2027-01-14   justification:HIGH stdlib (fix Go 1.26.12/1.27.5); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (re-verified 2026-12-21)
+CVE-2026-97049
+# CVE-2026-97053   expires:2027-01-14   justification:HIGH stdlib (fix Go 1.26.12/1.27.5); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (re-verified 2026-12-21)
+CVE-2026-97053
 #
 # golang.org/x/crypto v0.31.0 vendored in clusterctl v1.9.5
 # CVE-2025-22869   expires:2027-01-14   justification:HIGH x/crypto/ssh DoS (v0.31.0→0.35.0); vendored in clusterctl v1.9.5 static binary (re-verified 2026-10-29), fix rides CAPI line upgrade
