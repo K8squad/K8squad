@@ -95,6 +95,299 @@ ignore:
   - vulnerability: CVE-2026-4046
   # CVE-2026-4437  expires:2027-01-21  justification:HIGH glibc; fix 2.36-9+deb12u14; runtime-base-only, patch pending distroless rebuild of nodejs24-debian12
   - vulnerability: CVE-2026-4437
+  # --- ISI-8487 (F1/F5): clusterctl v1.9.5 static binary — vendored Go-module advisories ---
+  # Grype-lane coverage for the clusterctl toolchain image (build-images.yml:566 cross-check).
+  # PACKAGE-SCOPED to clusterctl v1.9.5's exact vendored versions (stdlib go1.22.12, x/net
+  # v0.33.0, x/crypto v0.31.0, x/text v0.21.0, grpc v1.65.1) so these waivers CANNOT mute the
+  # same advisory on any other pinned toolchain binary (terraform/gitleaks/kubectl/gh/helm/yq),
+  # whose fixes ride ordinary pin bumps (cursor #1155 review). Grype keys these as GO-*/GHSA-*;
+  # the CVE-keyed .trivyignore clusterctl block covers the same binary in the Trivy lane (some
+  # ids overlap by CVE alias, some are grype-native-only). clusterctl v1.9.5 is a static
+  # go1.22.12 binary, not rebuildable in-repo; CAPI 1.9 is EOL and the durable fix is a breaking
+  # clusterctl line upgrade tracked separately. expires:2027-01-14 held in parity with the
+  # .trivyignore clusterctl block (re-verified 2026-10-29 ISI-6822; grype 0.124.0 re-scan 2026-12-21).
+  # GHSA-2v4p-qf9q-27wj  expires:2027-01-14  justification:HIGH google.golang.org/grpc v1.65.1 (fix 1.82.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GHSA-2v4p-qf9q-27wj
+    package:
+      name: google.golang.org/grpc
+      version: v1.65.1
+      type: go-module
+  # GHSA-hrxh-6v49-42gf  expires:2027-01-14  justification:HIGH google.golang.org/grpc v1.65.1 (fix 1.82.1); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GHSA-hrxh-6v49-42gf
+    package:
+      name: google.golang.org/grpc
+      version: v1.65.1
+      type: go-module
+  # GHSA-p77j-4mvh-x3m3  expires:2027-01-14  justification:CRITICAL google.golang.org/grpc v1.65.1 (fix 1.79.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GHSA-p77j-4mvh-x3m3
+    package:
+      name: google.golang.org/grpc
+      version: v1.65.1
+      type: go-module
+  # GHSA-vp52-pcj8-j9qc  expires:2027-01-14  justification:HIGH google.golang.org/grpc v1.65.1 (fix 1.83.1); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GHSA-vp52-pcj8-j9qc
+    package:
+      name: google.golang.org/grpc
+      version: v1.65.1
+      type: go-module
+  # GO-2025-3563  expires:2027-01-14  justification:CRITICAL stdlib go1.22.12 (fix 1.23.8, 1.24.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2025-3563
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2025-4006  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.24.8, 1.25.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2025-4006
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2025-4007  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.24.9, 1.25.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2025-4007
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2025-4009  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.24.8, 1.25.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2025-4009
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2025-4013  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.24.8, 1.25.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2025-4013
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2025-4155  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.24.11, 1.25.5); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2025-4155
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-4337  expires:2027-01-14  justification:CRITICAL stdlib go1.22.12 (fix 1.24.13, 1.25.7, 1.26.0-rc.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-4337
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-4341  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.24.12, 1.25.6); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-4341
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-4601  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.8, 1.26.1); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-4601
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-4870  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.9, 1.26.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-4870
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-4918  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.53.0); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-4918
+    package:
+      name: golang.org/x/net
+      version: v0.33.0
+      type: go-module
+  # GO-2026-4918  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.10, 1.26.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-4918
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-4946  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.9, 1.26.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-4946
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-4947  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.9, 1.26.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-4947
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-4971  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.10, 1.26.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-4971
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-4977  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.10, 1.26.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-4977
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-4981  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.10, 1.26.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-4981
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-4986  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.10, 1.26.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-4986
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-5026  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.57.0); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-5026
+    package:
+      name: golang.org/x/net
+      version: v0.33.0
+      type: go-module
+  # GO-2026-5026  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.13, 1.26.6, 1.27.0-rc.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-5026
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-5037  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.11, 1.26.4); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-5037
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-5038  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.11, 1.26.4); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-5038
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-5970  expires:2027-01-14  justification:HIGH golang.org/x/text v0.21.0 (fix 0.39.0); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-5970
+    package:
+      name: golang.org/x/text
+      version: v0.21.0
+      type: go-module
+  # GO-2026-5972  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.13, 1.26.6, 1.27.0-rc.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-5972
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-6088  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.13, 1.26.6, 1.27.0-rc.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6088
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-6090  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.25.13, 1.26.6, 1.27.0-rc.3); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6090
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-6603  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.60.0); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6603
+    package:
+      name: golang.org/x/net
+      version: v0.33.0
+      type: go-module
+  # GO-2026-6603  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.9); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6603
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-6605  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.9, 1.27.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6605
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-6607  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.9, 1.27.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6607
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-6608  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.9, 1.27.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6608
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-6610  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.60.0); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6610
+    package:
+      name: golang.org/x/net
+      version: v0.33.0
+      type: go-module
+  # GO-2026-6610  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.9); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6610
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-6611  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.60.0); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6611
+    package:
+      name: golang.org/x/net
+      version: v0.33.0
+      type: go-module
+  # GO-2026-6611  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.9); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6611
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-6612  expires:2027-01-14  justification:CRITICAL golang.org/x/net v0.33.0 (fix 0.60.0); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6612
+    package:
+      name: golang.org/x/net
+      version: v0.33.0
+      type: go-module
+  # GO-2026-6612  expires:2027-01-14  justification:CRITICAL stdlib go1.22.12 (fix 1.26.9); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6612
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-6613  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.9, 1.27.2); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6613
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-6617  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.60.0); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6617
+    package:
+      name: golang.org/x/net
+      version: v0.33.0
+      type: go-module
+  # GO-2026-6617  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.9); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-6617
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-7037  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.12, 1.27.5); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-7037
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
+  # GO-2026-7051  expires:2027-01-14  justification:HIGH golang.org/x/net v0.33.0 (fix 0.64.0); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-7051
+    package:
+      name: golang.org/x/net
+      version: v0.33.0
+      type: go-module
+  # GO-2026-7051  expires:2027-01-14  justification:HIGH stdlib go1.22.12 (fix 1.26.12); clusterctl v1.9.5 (go1.22.12) vendored static binary, fix rides breaking CAPI line upgrade (ISI-8487)
+  - vulnerability: GO-2026-7051
+    package:
+      name: stdlib
+      version: go1.22.12
+      type: go-module
 
 # Re-verified 2026-12-20 (ISI-8443 CI fleet-drift): crane digest gcr.io/distroless/nodejs24-debian12:nonroot
 # returns index sha256:14d42e25...c32d0a + amd64 sha256:6c75c6e4...c60dc0 — byte-identical to 2026-11-10/11-25,

@@ -8,5 +8,10 @@
     "(upstream fixed / chain dropped) emits a ::warning:: so the stale entry gets removed — same discipline as trivy.",
     "An unfixable finding still needs an entry; a fix landing upstream turns a muted HIGH into a gating one, so track it here."
   ],
-  "advisories": {}
+  "advisories": {
+    "GHSA-wp8c-jm64-5g84": {
+      "expires": "2027-01-21",
+      "justification": "HIGH parse5 DoS (low-surrogate pairing); transitive via jsdom@25.0.1 (devDependency, test-only — NOT in the console runtime image). Fix is parse5 8.1.1, a major bump jsdom's `parse5 ^7.1.2` range cannot take until jsdom adopts parse5 8.x upstream. Short leash; re-verify on jsdom release. New advisory 2026-12-21 (ISI-8487 CI unblock)."
+    }
+  }
 }
