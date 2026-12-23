@@ -1,17 +1,27 @@
 # EgressPolicy enforcement path & spec-only CRD semantics
 
 > **TL;DR** — `EgressPolicy` is **declarative; it is never reconciled on its own.**
-> There is **no `EgressPolicy` controller by design.** Enforcement is the sum of three
-> other mechanisms that *read* the policy: **Team → NetworkPolicy generation**,
-> **proxy routing** (`Project.spec.egressPolicyRef` → `EgressPolicy.spec.proxy`), and the
-> **run-time egress guard**. Create an `EgressPolicy`, reference it from a `Project` (or
-> `MCPServer`), and those three paths turn the declaration into actual network
-> enforcement.
+> There is **no `EgressPolicy` controller by design.** Enforcement is the sum of
+> mechanisms that *read* the policy, and they split by field:
+> **`spec.proxy`** is the only part that becomes a pod-level `NetworkPolicy` (the Team
+> controller's `ksquad-allow-egress-proxy`); **`spec.allow` (CIDR) is read only by the
+> run-time egress guard** at a dial seam, not materialized into any pod NetworkPolicy;
+> and `MCPServer.spec.egressRef` / `Project.spec.egressPolicyRef` feed a
+> **capability check gate** evaluated at **Run assembly** (`pkg/capability`), not at
+> admission. Create an `EgressPolicy`, reference it, and those paths turn the
+> declaration into enforcement — but `kubectl apply` of a Run with a bad ref still
+> *succeeds*; the failure surfaces later as a failed assembly.
 
 This page is part of the [CRD reference](./README.md). For how to *author* an
 `EgressPolicy` (field-by-field, worked examples, the model-provider allowlist
 shape), see [Egress Configuration](../egress-configuration.md); this page explains
 *how the declaration is enforced* and why no reconciler watches the kind.
+
+> **Merge order (ISI-8503):** the `./README.md`, `./egresspolicy.md` and
+> `./modelconfig.md` links below land with the per-kind reference set (ISI-8505);
+> this page must merge **with or after** that set so the cross-links resolve. The
+> one link that resolves against `main` today is
+> [`../egress-configuration.md`](../egress-configuration.md).
 
 ---
 
@@ -20,7 +30,9 @@ shape), see [Egress Configuration](../egress-configuration.md); this page explai
 K8squad's reconciled CRDs each register a primary object with controller-runtime
 (`For(&…)`): `Run`, `Team`, `Project`, `MCPServer`, and `OTelConfig`. `EgressPolicy`
 is **not** among them — no manager calls `For(&EgressPolicy{})`, so nothing watches
-the kind, writes its `status`, or acts on a create/update in isolation.
+the kind, writes its `status`, or acts on a create/update in isolation. (Its spec
+*does* declare a status subresource — see the [spec-only note](#spec-only-crds-read-not-reconciled)
+on why that status stays permanently empty.)
 
 This is intentional. An `EgressPolicy` on its own describes *nothing to do*: it is a
 destination allowlist (CIDR rules, an optional proxy, optional namespace selectors).
@@ -30,9 +42,9 @@ have no squad context and so no NetworkPolicy to generate and no proxy to route 
 Instead, the controllers that *do* have that context dereference the policy when they
 reconcile their own objects.
 
-> **Enforcement = Team → NetworkPolicy + proxy routing + run-time egress guard.**
-> The `EgressPolicy` is the shared declaration all three read; it is not itself an
-> actor.
+> **Enforcement = Team `spec.proxy` → NetworkPolicy + capability gate at Run assembly
+> + run-time egress guard.** The `EgressPolicy` is the shared declaration these paths
+> read; it is not itself an actor.
 
 ---
 
@@ -52,65 +64,110 @@ reconcile their own objects.
              ▼                       ▼                            ▼
    ┌───────────────────┐   ┌────────────────────┐   ┌──────────────────────────┐
    │ Team controller   │   │ MCPServer          │   │ run-time egress guard     │
-   │ → NetworkPolicy    │   │ controller         │   │ (dial-seam allowlist)     │
-   │ + proxy routing    │   │ admission gate     │   │                           │
+   │ spec.proxy →       │   │ controller sets    │   │ reads spec.allow (CIDR)   │
+   │ ksquad-allow-      │   │ EgressAllowed cond │   │ at the dial seam          │
+   │ egress-proxy netpol│   │ (gate at assembly) │   │                           │
    └───────────────────┘   └────────────────────┘   └──────────────────────────┘
              │                       │                            │
              ▼                       ▼                            ▼
-     CNI enforces egress      Run admission       resolved host ∈ declared CIDRs?
-     on the squad's pods      blocked while False  (fail closed if not)
+     CNI enforces egress    capability.CheckEgressAll    resolved addrs ⊆ CIDRs?
+     on the squad's pods    fails Run *assembly*         (allow / deny / 502 on
+     (spec.allow is NOT     (not kubectl-apply           unreadable allowlist)
+      materialized here)     admission)
 ```
 
-### 1. Team → NetworkPolicy generation
+### 1. Team → NetworkPolicy generation (`spec.proxy` only)
 
-The `networkpolicy.Manager` generates the squad's NetworkPolicies from the Team and
-its referenced projects. The default-deny baseline (`ksquad-default-deny`) blocks all
-egress; the Team egress policy is layered on top.
+The squad namespace's NetworkPolicies are generated by the **Team controller**
+(`pkg/controller/team/controller.go`), not by `pkg/networkpolicy` (that `Manager`
+type is unwired — nothing constructs it outside its own package, and its hard-coded
+`createTeamEgressPolicy` dereferences no `EgressPolicy`). The Team reconciler lays
+down a scaffold of policies, all selecting **every pod** in the squad namespace
+(`PodSelector: {}`), carrying `managedLabels(team)` (no owner reference — cleanup
+rides the Team finalizer deleting the namespace):
 
-- `createTeamEgressPolicy` — `pkg/networkpolicy/manager.go:363` (called from
-  `manager.go:135`) — builds the `NetworkPolicy` that selects the team's pods and
-  opens the allowed destinations. The `NetworkPolicy` carries an owner reference to the
-  `Team`, so it is garbage-collected when the Team is deleted.
-- The CNI (any NetworkPolicy-enforcing CNI) is what actually drops or permits packets.
-  K8squad writes the intent; the CNI is the enforcement point.
+- `ksquad-default-deny` (`controller.go:962`) — denies all egress; the baseline.
+- `ksquad-allow-dns` (`:992`), `ksquad-allow-telemetry` (`:1032`),
+  `ksquad-allow-byo-model` (`:1172`), `ksquad-allow-control-plane` (`:1399`) —
+  re-open exactly the destinations a Run needs.
+- `ksquad-allow-egress-proxy` (`:1377`) — the **only** policy driven by an
+  `EgressPolicy`. It is built from the resolved proxy targets (§2).
+
+> **`EgressPolicy.spec.allow` (flat CIDR rules) has no pod-egress materialization at
+> all.** No controller turns `spec.allow` into a `NetworkPolicy`; its only reader in
+> the tree is the run-time egress guard (§4, `pkg/probeegress/guard.go:269`). Only
+> `spec.proxy` reaches a pod NetworkPolicy. A squad that declares a flat CIDR
+> allowlist and expects its *pods'* egress to open to those CIDRs will find it still
+> blocked by `ksquad-default-deny` — the CIDR allowlist governs the credential
+> test-connection dial seam (§4), not the pods.
+
+The CNI (any NetworkPolicy-enforcing CNI) is what actually drops or permits packets;
+K8squad writes the intent, the CNI is the enforcement point.
 
 ### 2. Proxy routing (`Project.spec.egressPolicyRef` → `EgressPolicy.spec.proxy`)
 
-When a squad's egress rides a proxy rather than a flat CIDR allowlist, the Team
-controller resolves the proxy targets so the generated NetworkPolicy opens a path to
-the proxy (ISI-5473):
+When a squad's egress rides a proxy, the Team controller resolves the proxy targets so
+`ksquad-allow-egress-proxy` opens a path to the proxy (ISI-5473):
 
-- `egressProxyTargets` — `pkg/controller/team/controller.go:1229` — walks each
+- `egressProxyTargets` (`pkg/controller/team/controller.go:1229`) walks each
   `Team.spec.projects` ref → loads the `Project` → reads `Project.spec.egressPolicyRef`
   → loads the referenced `EgressPolicy` → reads `EgressPolicy.spec.proxy`.
-- A `Project` that is missing, carries no `egressPolicyRef`, references an unresolvable
-  `EgressPolicy`, or whose policy has no `spec.proxy` contributes **no** proxy target
-  (direct-allowlist policies are handled by the CIDR path, not here).
-- A proxy whose address is a DNS name rather than an IP/CIDR is skipped with a logged
-  reason — a `NetworkPolicy` peer cannot match a hostname.
+- `proxyTargetFromSpec` (`controller.go:1298`) turns one `spec.proxy` into a peer.
+  It checks the **selectors first**: a proxy declared by `podSelector` /
+  `namespaceSelector` is a valid target **regardless of its address** — a DNS-named
+  proxy is fully supported this way (the ISI-5490/5492 workaround, pinned by
+  `TestEgressProxySelectorPeer`). The address is consulted **only when neither
+  selector is set**.
+- A proxy contributes **no** target when: the `Project` is missing, carries no
+  `egressPolicyRef`, references an unresolvable `EgressPolicy`, the policy has no
+  `spec.proxy`, **`spec.proxy.port` is blank** (`controller.go:1299`), **or** (with no
+  selectors) the address is a DNS name rather than an IP/CIDR — core NetworkPolicy is
+  L3/L4 and cannot match a hostname. Only that last case is the "use a selector"
+  situation; the blank-port case is a separate silent skip.
 
-### 3. MCPServer egress resolution (`MCPServer.spec.egressRef`)
+### 3. MCPServer egress resolution (`MCPServer.spec.egressRef`) — a condition, gated at Run assembly
 
-`MCPServer` is reconciled, and its controller treats the `EgressPolicy` reference as an
-**admission gate** rather than a generator:
+`MCPServer` is reconciled, and its controller records the egress-ref verdict as a
+**condition**; the ref is *not* a kubectl-apply admission gate:
 
-- `evaluateEgress` — `pkg/controller/mcpserver/controller.go:339` — resolves
-  `MCPServer.spec.egressRef` against `EgressPolicy` objects.
-  - **Absent ref** → allowed; the MCP rides the sandbox's own egress baseline (R1).
-  - **Dangling ref** (policy does not exist) → `False`; Run admission blocks while the
-    condition is `False` (ADR-045 matrix). This fails closed: a typo'd reference does
-    not silently grant egress.
+- `evaluateEgress` (`pkg/controller/mcpserver/controller.go:342`) resolves
+  `MCPServer.spec.egressRef` and sets the `EgressAllowed` condition:
+  - **Absent ref** → `True`; the MCP rides the sandbox's own egress baseline.
+  - **Dangling ref** (policy `IsNotFound`, `:354`) → `False`.
+  - **Transient read error** (any other `Get` failure, `:356`) → **also `False`** — an
+    apiserver blip flips `EgressAllowed=False` until the next reconcile, so a `False`
+    is not necessarily a typo.
+- The component that actually **blocks** is `capability.CheckEgressAll`
+  (`pkg/capability/egress.go:100`), called from Run **assembly**
+  (`pkg/controller/run/assembly.go:115`) — **not** admission. The user-visible
+  consequence is the point: `kubectl apply` of the Run *succeeds*, and the failure
+  shows up later as a **failed assembly**, not a rejected apply. There is no
+  admission webhook for egress (`api/v1alpha1/mcpserver_webhook.go` only checks that
+  `egressRef.name` is non-empty when the field is set).
+- **stdio transport short-circuits** (`egress.go:63`): an stdio MCPServer with a
+  dangling `egressRef` passes, by design — it rides the sandbox pod's NetworkPolicy.
 
 ### 4. Run-time egress guard (dial-seam allowlist)
 
-The run-time guard applies the *same declared allowlist* at a dial seam so a component
-with high-trust egress can never reach past what a squad's Runs could reach.
+The run-time guard applies the squad's **`spec.allow` CIDR** declaration at a dial seam
+so a high-trust component can never reach past what a squad's Runs could reach.
 
-- `pkg/probeegress/guard.go` — the `Guard.allowlist` path (`guard.go:248` area) gathers
-  the squad's declared egress: every `EgressPolicy` in the namespace **plus** every
-  `EgressPolicy` a `Project` in the namespace references via `spec.egressPolicyRef`.
-  CIDR rules flatten into match rules; proxy- and namespaceSelector-shaped policies are
-  remembered so a denial can name why they are not directly probeable.
+- `pkg/probeegress/guard.go` gathers the allowlist (`allowlist`, `guard.go:252`): every
+  `EgressPolicy` in the namespace **plus** every `EgressPolicy` a `Project` references
+  via `spec.egressPolicyRef`. CIDR rules (`spec.allow[].to.cidr`) flatten into TCP
+  match rules (`:269`); proxy- and namespaceSelector-shaped policies are *remembered*
+  so a denial can name why they are not directly probeable (`DenyProxyOnly`).
+- `Guard.Allow` (`guard.go:139`) returns `([]netip.Addr, *Denial, error)`, and the
+  three outcomes are distinct — the page's diagram deliberately keeps them apart:
+  - **allowed**: `nil` `Denial` **and a non-empty address set the caller MUST pin the
+    dial to**. Re-resolving the hostname and dialing anything else re-opens the
+    TOCTOU / DNS-rebinding seam the guard exists to close (validate-time and dial-time
+    resolution must be one resolution). A new caller must not treat `nil` as a plain
+    green light.
+  - **denied** (`DenyNoPolicy`, `DenyProxyOnly`, `DenyHardBlock`, `DenyNotCovered`,
+    `DenyPort`, `DenyUnresolvable`): a non-nil `Denial` — a *red*.
+  - **unreadable**: a non-nil `error` (kube API failure reading the allowlist) is
+    explicitly **not** a denial — map it to a **502-class** response, not a red.
 - **Applied at:** `internal/apiserver/credentialtest.go` (the E3-S2
   `POST /api/credentials/{name}/test` connection probe, ISI-3891). Before dialing a BYO
   `endpointURL`, the apiserver requires every resolved address and the URL's port to
@@ -124,6 +181,15 @@ with high-trust egress can never reach past what a squad's Runs could reach.
 > `internal/apiserver/credentialtest.go`. The guard enforces the credential
 > test-connection dial seam; enforcement on the *sandbox pods themselves* is the
 > NetworkPolicy path (§1–2) enforced by the CNI, not a per-dial guard.
+>
+> Two Go doc comments on `EgressPolicy` still describe a non-existent "Project
+> reconciler [that] materializes it as NetworkPolicies" and a "reconciler [that]
+> fail-closes" on malformed rules. Those comments are copied verbatim into
+> `kubectl explain egresspolicy`, so they currently tell operators the opposite of
+> this page. Correcting them touches `api/v1alpha1/egresspolicy_types.go` and
+> regenerates the CRD YAML (`config/crd/bases`, `config/helm-crds`), which couples
+> with the ISI-8505 CRD pipeline — tracked as a follow-up rather than bundled into
+> this docs-only PR.
 
 For the full probe behaviour (what squads observe, the model-provider `EgressPolicy`
 shape, and the apiserver's own chart egress carve-out), see
@@ -135,26 +201,35 @@ shape, and the apiserver's own chart egress carve-out), see
 
 `EgressPolicy` is one of several K8squad CRDs that have **no dedicated controller**.
 They are first-class CRDs — you create, version, and `kubectl get` them — but they are
-**dereferenced by other controllers at reconcile time**, never reconciled on their own.
-Nothing watches them, and (with the exceptions noted) nothing writes their `status`.
+**dereferenced by other controllers** rather than reconciled on their own. "No
+dedicated controller" is not the same as "never watched or written," and the table
+below is explicit about the exceptions:
 
-| Spec-only kind | Who dereferences it |
-|----------------|---------------------|
-| `Agent`        | Team / Run assembly reads the agent definition |
-| `AgentRuntime` | resolved when building an agent's runtime |
-| `Role`         | read when composing an agent's capabilities |
-| `Skill`        | dereferenced into an agent's toolset |
-| `Toolchain`    | read when provisioning an agent's tools |
-| `ModelConfig`  | read for model selection (see singleton note below) |
-| `RolePool`     | read when expanding roles for a squad |
-| `EgressPolicy` | Team→NetworkPolicy, proxy routing, run-time guard (this page) |
+| Spec-only kind | Who dereferences it | Watched? | Status written? |
+|----------------|---------------------|----------|-----------------|
+| `Agent`        | Team / Run assembly reads the agent definition | no | no |
+| `AgentRuntime` | resolved when building an agent's runtime | no | no |
+| `Role`         | Team reconciler **seeds** preset Role CRs into the squad namespace and self-heals them (ADR-0033 D1) | **yes** (`controller.go:706` `Watches(&api.Role{})`) | no |
+| `Skill`        | dereferenced into an agent's toolset | no | no |
+| `Toolchain`    | read when provisioning an agent's tools | no | no |
+| `ModelConfig`  | read for model selection (see singleton note below) | no | no |
+| `RolePool`     | read when expanding roles for a squad | no | **yes** — warmpool `ClientStatusWriter.WritePoolStatus` does `Status().Update` (`pkg/warmpool/rolepool_prod.go:216`) |
+| `EgressPolicy` | Team `spec.proxy`→NetworkPolicy, capability gate, run-time guard (this page) | no | **no — but see below** |
+
+> **The `EgressPolicy` status surprise.** `EgressPolicy` declares a status subresource
+> (`+kubebuilder:subresource:status`) with `Conditions` and an `ObservedGeneration`
+> documented as "the generation most recently reconciled"
+> (`api/v1alpha1/egresspolicy_types.go:146-157`) — **and nothing ever writes it.**
+> Because no controller reconciles the kind, its `status` is permanently empty. That
+> permanently-empty status on a never-reconciled kind is exactly the behaviour a reader
+> comes to this page to have explained.
 
 > **Why spec-only is the right shape here.** Each of these is a *reusable declaration*
 > dereferenced in the context of a squad, Run, or agent. The referencing controller has
 > the context (namespace, squad, Run) the standalone object lacks, so enforcement and
 > validation live on the referencing path (e.g. a dangling `MCPServer.spec.egressRef`
-> blocks Run admission — §3). Reconciling the declaration in isolation would have
-> nothing to act on.
+> fails Run assembly — §3). Reconciling the declaration in isolation would have nothing
+> to act on.
 
 ### ModelConfig is also a chart-rendered singleton
 
