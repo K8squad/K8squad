@@ -5,6 +5,7 @@ Welcome to the KSquad getting started documentation. Choose your path based on y
 ## Quick Start Options
 
 ### 🚀 **For New Users**
+- **[Quickstart](quickstart.md)** - Single copy-paste path (install CRDs → control plane → apply a squad) that mirrors the `getting-started-smoke` CI lane; includes the Gateway exposure matrix (kgateway default)
 - **[Quickstart Squad](../../hack/quickstart/squad.yaml)** - The fastest way to get started with one agent
 - **[BMAD Squad](../getting-started-bmad.md)** - Comprehensive 13-role team with predefined workflows
 - **[Console-first onboarding](#console-first-onboarding)** - Wire LLM settings and credentials in the UI before touching YAML
