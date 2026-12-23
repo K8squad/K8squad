@@ -6,7 +6,7 @@
 > **Scope:** Namespaced  
 > **Status:** has a `status` subresource (no conditions; see the status table below)
 
-**Owning controller:** Spec-only — no dedicated controller (`For(...)`). A RolePool declares a standing warm-pool target (min/max) for a role+runtime; the warm-pool subsystem (`pkg/warmpool/rolepool_prod.go`) consumes the spec and writes `status` (pod/standing/target/observedGeneration). It is not reconciled by a controller registered on the RolePool type.
+**Owning controller:** Spec-only in a default install — no controller registers `For(&RolePool{})`. A RolePool declares a standing warm-pool target (min/max) for a role+runtime. When the AgentMesh warm-pool scheduler is enabled (`KSQUAD_MESH_ROLEPOOL_SCHEDULER=true`, `cmd/operator/main.go`), it is reconciled on a 30s tick as a manager Runnable (not a controller-runtime controller), and `pkg/warmpool/rolepool_prod.go` writes `status` (pod/standing/target/observedGeneration). So "no `For()` controller" is exact; "never reconciled" is not.
 
 ## Minimal example
 

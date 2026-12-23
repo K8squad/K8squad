@@ -42,7 +42,7 @@ team:
       namespaceStrategy: perTeam
 
 project:
-  controller: "Project reconciler — `For(&Project{})` (internal/controller). Reconciles repo sync/auth, review automation, and materializes the referenced EgressPolicy as NetworkPolicies in each squad namespace that works the Project."
+  controller: "Project reconciler — `For(&Project{})` (internal/controller). Reconciles repo sync/auth and review automation. `spec.egressPolicyRef` is read by the **Team** reconciler (`pkg/controller/team/controller.go`) to drive egress-proxy routing for squads working the Project; the Project reconciler does not itself create NetworkPolicies."
   example: |
     apiVersion: ksquad.io/v1alpha1
     kind: Project
@@ -156,12 +156,12 @@ modelconfig:
 
 egresspolicy:
   controller: |
-    Spec-only — **no dedicated controller BY DESIGN** (arch §9.2/§12.2, AD-7, D5: egress is policy, not hardcode). An EgressPolicy is the explicit allowlist layered on top of the squad namespace's default-deny baseline and is enforced through four cooperating paths rather than a reconciler of its own:
-    - Project reconciler materializes it as NetworkPolicies in each squad namespace (`pkg/networkpolicy/manager.go`).
-    - Team egress proxy routing consumes the `proxy` block (`internal/controller` Team path).
-    - MCPServer reconciler resolves `egressRef` for server egress (`internal/controller` MCPServer path).
-    - Run-time probe guard enforces the allowlist at execution (`pkg/probeegress/guard.go`).
-    Its status conditions are written by the Project reconciler during materialization.
+    Spec-only — **no dedicated controller BY DESIGN** (arch §9.2/§12.2, AD-7, D5: egress is policy, not hardcode). No controller reconciles the EgressPolicy type; its fields are dereferenced by three independent readers, and the `allow` list itself is enforced in exactly one place:
+    - `spec.allow` (the allowed destinations) is read **only** by the run-time probe guard (`pkg/probeegress/guard.go`), which enforces the allowlist on the apiserver credential test-connection path (ISI-3891). It is **not** materialized into a NetworkPolicy and never reaches the CNI.
+    - `spec.proxy` is consumed by the Team reconciler's egress-proxy routing (`pkg/controller/team/controller.go`).
+    - `egressRef` is resolved by the MCPServer reconciler as a fail-closed admission gate (`pkg/controller/mcpserver/controller.go`).
+    The squad default-deny + allow-list baseline NetworkPolicies are written by the Team reconciler and are **EgressPolicy-blind** — they do not read `spec.allow`.
+    **Status caveat (operator trap):** the CRD declares a `status` subresource (`conditions`/`observedGeneration`) but **no controller writes it**, so `kubectl wait --for=condition=... egresspolicy/<name>` never completes. See [egresspolicy-enforcement.md](egresspolicy-enforcement.md).
   example: |
     apiVersion: ksquad.io/v1alpha1
     kind: EgressPolicy
@@ -177,7 +177,7 @@ egresspolicy:
               port: "443"
 
 rolepool:
-  controller: "Spec-only — no dedicated controller (`For(...)`). A RolePool declares a standing warm-pool target (min/max) for a role+runtime; the warm-pool subsystem (`pkg/warmpool/rolepool_prod.go`) consumes the spec and writes `status` (pod/standing/target/observedGeneration). It is not reconciled by a controller registered on the RolePool type."
+  controller: "Spec-only in a default install — no controller registers `For(&RolePool{})`. A RolePool declares a standing warm-pool target (min/max) for a role+runtime. When the AgentMesh warm-pool scheduler is enabled (`KSQUAD_MESH_ROLEPOOL_SCHEDULER=true`, `cmd/operator/main.go`), it is reconciled on a 30s tick as a manager Runnable (not a controller-runtime controller), and `pkg/warmpool/rolepool_prod.go` writes `status` (pod/standing/target/observedGeneration). So \"no `For()` controller\" is exact; \"never reconciled\" is not."
   example: |
     apiVersion: ksquad.io/v1alpha1
     kind: RolePool

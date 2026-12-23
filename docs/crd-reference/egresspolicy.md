@@ -6,12 +6,12 @@
 > **Scope:** Namespaced  
 > **Status:** reports `status.conditions` (see the status table below)
 
-**Owning controller:** Spec-only — **no dedicated controller BY DESIGN** (arch §9.2/§12.2, AD-7, D5: egress is policy, not hardcode). An EgressPolicy is the explicit allowlist layered on top of the squad namespace's default-deny baseline and is enforced through four cooperating paths rather than a reconciler of its own:
-- Project reconciler materializes it as NetworkPolicies in each squad namespace (`pkg/networkpolicy/manager.go`).
-- Team egress proxy routing consumes the `proxy` block (`internal/controller` Team path).
-- MCPServer reconciler resolves `egressRef` for server egress (`internal/controller` MCPServer path).
-- Run-time probe guard enforces the allowlist at execution (`pkg/probeegress/guard.go`).
-Its status conditions are written by the Project reconciler during materialization.
+**Owning controller:** Spec-only — **no dedicated controller BY DESIGN** (arch §9.2/§12.2, AD-7, D5: egress is policy, not hardcode). No controller reconciles the EgressPolicy type; its fields are dereferenced by three independent readers, and the `allow` list itself is enforced in exactly one place:
+- `spec.allow` (the allowed destinations) is read **only** by the run-time probe guard (`pkg/probeegress/guard.go`), which enforces the allowlist on the apiserver credential test-connection path (ISI-3891). It is **not** materialized into a NetworkPolicy and never reaches the CNI.
+- `spec.proxy` is consumed by the Team reconciler's egress-proxy routing (`pkg/controller/team/controller.go`).
+- `egressRef` is resolved by the MCPServer reconciler as a fail-closed admission gate (`pkg/controller/mcpserver/controller.go`).
+The squad default-deny + allow-list baseline NetworkPolicies are written by the Team reconciler and are **EgressPolicy-blind** — they do not read `spec.allow`.
+**Status caveat (operator trap):** the CRD declares a `status` subresource (`conditions`/`observedGeneration`) but **no controller writes it**, so `kubectl wait --for=condition=... egresspolicy/<name>` never completes. See [egresspolicy-enforcement.md](egresspolicy-enforcement.md).
 
 ## Minimal example
 

@@ -38,7 +38,7 @@ Internal, non-CRD reconcilers (not part of the `ksquad.io` CRD surface):
 | [OTelConfig](otelconfig.md) | Cluster | OTelConfig reconciler — `For(&OTelConfig{})` | `status.conditions` |
 | [Project](project.md) | Namespaced | Project reconciler — `For(&Project{})` | `status.conditions` |
 | [Role](role.md) | Namespaced | Spec-only — no dedicated controller. | — |
-| [RolePool](rolepool.md) | Namespaced | Spec-only — no dedicated controller (`For(...)`). | status (no conditions) |
+| [RolePool](rolepool.md) | Namespaced | Spec-only in a default install — no controller registers `For(&RolePool{})`. | status (no conditions) |
 | [Run](run.md) | Namespaced | Run reconciler — `For(&Run{})` | `status.conditions` |
 | [Skill](skill.md) | Namespaced | Spec-only — no dedicated controller. | — |
 | [Team](team.md) | Namespaced | Team reconciler — `For(&Team{})` | `status.conditions` |

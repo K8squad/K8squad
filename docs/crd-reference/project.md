@@ -6,7 +6,7 @@
 > **Scope:** Namespaced  
 > **Status:** reports `status.conditions` (see the status table below)
 
-**Owning controller:** Project reconciler — `For(&Project{})` (internal/controller). Reconciles repo sync/auth, review automation, and materializes the referenced EgressPolicy as NetworkPolicies in each squad namespace that works the Project.
+**Owning controller:** Project reconciler — `For(&Project{})` (internal/controller). Reconciles repo sync/auth and review automation. `spec.egressPolicyRef` is read by the **Team** reconciler (`pkg/controller/team/controller.go`) to drive egress-proxy routing for squads working the Project; the Project reconciler does not itself create NetworkPolicies.
 
 ## Minimal example
 
