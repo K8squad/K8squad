@@ -61,10 +61,12 @@ type EgressRule struct {
 	Ports []EgressPort `json:"ports,omitempty"`
 }
 
-// EgressDestination is the destination half of an EgressRule. Exactly one
-// of CIDR or NamespaceSelector must be set (validated by the webhook-free
-// construction rule: the reconciler fail-closes on a rule with neither or
-// both).
+// EgressDestination is the destination half of an EgressRule. A well-formed
+// rule sets exactly one of CIDR or NamespaceSelector, but this is a
+// convention, not an enforced invariant: there is no admission webhook for
+// the kind, and the run-time guard (pkg/probeegress) simply skips any rule it
+// cannot flatten into a CIDR. A rule with neither CIDR nor NamespaceSelector
+// is therefore accepted and silently does nothing.
 type EgressDestination struct {
 	// CIDR opens egress to an address block, e.g. "203.0.113.0/24" (a
 	// model endpoint range). Except carves holes back out (deny islands).
@@ -162,9 +164,14 @@ type EgressPolicyStatus struct {
 
 // EgressPolicy is the Schema for the egresspolicies API — the explicit
 // allowlist layered over the squad default-deny baseline (story 4.6,
-// arch §9.2/§12.2). Referenced by Project.spec.egressPolicyRef; the Project
-// reconciler materializes it as NetworkPolicies in each squad namespace
-// that works the Project.
+// arch §9.2/§12.2). Referenced by Project.spec.egressPolicyRef. It is not
+// materialized into NetworkPolicies by a dedicated reconciler; the two halves
+// of the spec are consumed on different paths: spec.proxy is resolved by the
+// Team controller into the per-namespace "ksquad-allow-egress-proxy"
+// NetworkPolicy (opening egress to the proxy only), while spec.allow CIDR
+// rules are read only by the run-time guard (pkg/probeegress) when it decides
+// whether the apiserver may dial a model endpoint on a squad's behalf. There
+// is no Project reconciler that turns spec.allow into NetworkPolicies.
 type EgressPolicy struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
