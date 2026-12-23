@@ -191,6 +191,19 @@ jobs:
       - name: Verify generated code + manifests match the markers
         run: make verify-codegen
 
+      # ISI-8508 / C4 — the committed CRD API reference (docs/crd-reference/) is a pure
+      # function of config/crd/bases + hack/crd-doc-meta.yaml, so it can never silently
+      # diverge from the api/v1alpha1 markers. Runs AFTER verify-codegen so the bases are
+      # already proven current vs the markers; this leg proves the docs current vs the bases.
+      - name: Verify the generated CRD reference matches config/crd/bases
+        run: make verify-crd-docs
+
+      # ISI-8508 / C4 — the credit-free commands in docs/getting-started/quickstart.md must
+      # stay bound to hack/getting-started-smoke.sh, the script the getting-started-smoke lane
+      # runs verbatim on a throwaway cluster. Pure stdlib, no toolchain.
+      - name: Verify the quickstart stays in sync with the smoke lane
+        run: make verify-quickstart-sync
+
   cardinality:
     name: obs / cardinality gate
     runs-on: [self-hosted, linux, x64]

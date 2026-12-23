@@ -57,6 +57,11 @@ CRDs ship in the standalone `config/helm-crds` chart and are installed **before*
 the control-plane chart (whose toolchain catalog creates `Toolchain` CRs that
 need the CRDs already registered).
 
+<!-- smoke-sync:begin — the commands between these markers ARE the credit-free lane
+     `hack/getting-started-smoke.sh` runs; `make verify-quickstart-sync` (CI) fails if the
+     chart paths, release names, namespaces, example squad, catalog flag, model or timeout
+     here drift from the script's defaults (ISI-8508). Edit both together. -->
+
 ```bash
 # 1a. CRDs first (ADR-0002 Option B)
 helm upgrade --install k8squad-crds config/helm-crds \
@@ -109,6 +114,8 @@ COUNT=$(kubectl -n k8squad-system get toolchains -o json | jq '.items | length')
 ```bash
 kubectl apply -f examples/bmad-team/squad.yaml
 ```
+
+<!-- smoke-sync:end -->
 
 This is a real server-side apply, so any CR that drifts from the installed CRD
 OpenAPI schema is rejected here — a documented example the API server refuses
