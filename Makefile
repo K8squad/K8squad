@@ -125,6 +125,37 @@ controller-gen: $(LOCALBIN) ## Download controller-gen locally if necessary.
 	test -s $(CONTROLLER_GEN) || GOBIN=$(LOCALBIN) go install sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_TOOLS_VERSION)
 
 # ---------------------------------------------------------------------------
+# ISI-8505 — generated per-kind CRD API reference under docs/crd-reference/.
+# Field/status tables are rendered by crdoc straight from config/crd/bases
+# (controller-gen output of the api/v1alpha1 markers), so they cannot drift from
+# code; editorial facts (owning controller + minimal example) live in
+# hack/crd-doc-meta.yaml. The whole tree is a pure function of those two committed
+# inputs, so `verify-crd-docs` is the code<->doc drift guard (ISI-8508 / C4).
+# ---------------------------------------------------------------------------
+CRDOC ?= $(LOCALBIN)/crdoc
+CRDOC_VERSION ?= v0.6.4
+
+.PHONY: crdoc
+crdoc: $(LOCALBIN) ## Download crdoc locally if necessary.
+	test -s $(CRDOC) || GOBIN=$(LOCALBIN) go install fybrik.io/crdoc@$(CRDOC_VERSION)
+
+.PHONY: crd-docs
+crd-docs: crdoc ## Regenerate docs/crd-reference/ from config/crd/bases + hack/crd-doc-meta.yaml.
+	python3 hack/crd-doc-meta_check.py
+	CRDOC=$(CRDOC) python3 hack/gen-crd-reference-docs.py
+
+.PHONY: verify-crd-docs
+verify-crd-docs: crd-docs ## Fail when docs/crd-reference/ drifts from a fresh generation (ISI-8505/8508).
+	@git diff --exit-code -- docs/crd-reference/ || { \
+		echo ""; \
+		echo "CRD-DOC DRIFT: docs/crd-reference/ does not match a fresh generation."; \
+		echo "The api/v1alpha1 markers + hack/crd-doc-meta.yaml are the source of truth. Run:"; \
+		echo "  make crd-docs && git add docs/crd-reference/"; \
+		echo "and commit the result."; \
+		exit 1; }
+	@echo "OK: docs/crd-reference/ in sync with config/crd/bases + hack/crd-doc-meta.yaml."
+
+# ---------------------------------------------------------------------------
 # Story 14.1 (ISI-2743) — L1 feature / functional test lane.
 # The L1 layer (testing-strategy §3) is "each component's units + integration".
 # These targets are the single named entrypoint the component-matrix pipeline
