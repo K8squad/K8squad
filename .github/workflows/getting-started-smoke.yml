@@ -22,6 +22,7 @@ on:
       - 'config/helm/**'
       - 'config/helm-crds/**'
       - 'deploy/helm/**'
+      - 'docs/getting-started/**'   # quickstart mirrors the lane — docs-only PRs must re-prove it (ISI-8507/8508)
       - 'hack/getting-started-smoke.sh'
       - '.github/workflows/getting-started-smoke.yml'
   schedule:
