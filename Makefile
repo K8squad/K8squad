@@ -156,6 +156,16 @@ verify-crd-docs: crd-docs ## Fail when docs/crd-reference/ drifts from a fresh g
 	@echo "OK: docs/crd-reference/ in sync with config/crd/bases + hack/crd-doc-meta.yaml."
 
 # ---------------------------------------------------------------------------
+# ISI-8508 / C4 — quickstart <-> smoke-lane binding. The credit-free commands in
+# docs/getting-started/quickstart.md (between the smoke-sync markers) must stay in
+# sync with hack/getting-started-smoke.sh, the script the getting-started-smoke CI
+# lane runs verbatim on a throwaway cluster. Pure stdlib; no cluster/toolchain.
+# ---------------------------------------------------------------------------
+.PHONY: verify-quickstart-sync
+verify-quickstart-sync: ## Fail when the quickstart doc drifts from hack/getting-started-smoke.sh (ISI-8508).
+	python3 hack/verify-quickstart-smoke-sync.py
+
+# ---------------------------------------------------------------------------
 # Story 14.1 (ISI-2743) — L1 feature / functional test lane.
 # The L1 layer (testing-strategy §3) is "each component's units + integration".
 # These targets are the single named entrypoint the component-matrix pipeline
