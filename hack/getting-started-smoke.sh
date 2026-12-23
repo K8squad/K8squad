@@ -8,11 +8,13 @@
 # (CI points it at a throwaway kind cluster) and fails closed the moment a documented
 # step drifts from reality:
 #
-#   1. helm install the chart with the default toolchain catalog enabled   (docs step 1)
-#   2. kubectl apply -f examples/bmad-team/squad.yaml                        (docs step 2)
-#   3. assert every cross-reference in the applied squad resolves to a live object,
+#   1. helm install CRDs then the control-plane chart with the default toolchain
+#      catalog enabled                                                       (docs step 1)
+#   2. wait for the ksquad.io CRDs Established + assert the catalog rendered   (docs step 2)
+#   3. kubectl apply -f examples/bmad-team/squad.yaml                         (docs step 3)
+#   4. assert every cross-reference in the applied squad resolves to a live object,
 #      and every Skill.requires.toolchains entry resolves in the cluster catalog
-#      ("catalog enabled" — no dangling refs).
+#      (no dangling refs)                                                     (docs step 4).
 #
 # The ref/toolchain checks are driven off the LIVE cluster objects (kubectl -o json),
 # not a hardcoded inventory, so adding an Agent/Role/Skill to the example is covered

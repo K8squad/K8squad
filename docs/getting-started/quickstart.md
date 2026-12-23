@@ -1,11 +1,29 @@
 # Quickstart
 
-A single, copy-paste path that brings up KSquad on a fresh cluster and applies an
-example squad with **no dangling references**. These are the exact steps the
-`getting-started-smoke` CI lane runs on a throwaway cluster on every PR that
-touches the getting-started surface — the commands below mirror
-[`hack/getting-started-smoke.sh`](../../hack/getting-started-smoke.sh) STEP 1–4
-byte-for-byte, so what you copy here is what CI proves green.
+A single, copy-paste path that brings up the KSquad **CRD + toolchain-catalog
+layer** on a fresh cluster and applies an example squad with **no dangling
+references**. Steps 1–4 below are the credit-free path the `getting-started-smoke`
+CI lane runs on a throwaway cluster — they mirror
+[`hack/getting-started-smoke.sh`](../../hack/getting-started-smoke.sh), so what
+you copy here is what CI proves green.
+
+> **Scope of the credit-free path.** The smoke lane installs the CRDs and the
+> control-plane chart **with `controlPlane.enabled` at its `false` default** — it
+> proves *install + toolchain catalog + squad apply + full reference integrity*,
+> not a running control plane. Bringing up the actual operator/apiserver/console
+> (and reaching the console or a Gateway) is a heavier path covered under
+> [Running the control plane](#running-the-control-plane) below; that path is
+> **not** exercised in the credit-free lane.
+
+Step-to-script mapping (the doc steps are a readable grouping of the script's
+stages, not a line-for-line copy):
+
+| Doc step | `getting-started-smoke.sh` stage |
+|----------|----------------------------------|
+| Step 1 — install CRDs then control plane | STEP 1 |
+| Step 2 — wait for CRDs Established + assert catalog | STEP 1b + STEP 2 |
+| Step 3 — apply the example squad | STEP 3 |
+| Step 4 — run the script for the full ref-integrity sweep | STEP 2 + STEP 4 (+ STEP 5 skip-with-reason) |
 
 > **Run from a repo clone, at the repo root.** The quickstart installs the two
 > charts from their in-tree paths (`config/helm-crds`, `config/helm`). To install
@@ -63,16 +81,27 @@ helm upgrade --install k8squad config/helm \
 > from the control-plane namespace (`k8squad-system`) so it never pre-creates an
 > unowned control-plane namespace.
 
-## Step 2 — Wait for the CRDs to be Established
+## Step 2 — Wait for the CRDs, then assert the catalog rendered
 
 Block until the API server reports every `ksquad.io` CRD `Established` before
 applying any custom resources — this avoids a race where `apply` beats CRD
-registration.
+registration. Like the script (STEP 1b), **fail closed if zero CRDs registered**:
+a silent empty match looks like success but means chart drift.
 
 ```bash
-for crd in $(kubectl get crd -o name | grep 'ksquad.io$'); do
+mapfile -t CRDS < <(kubectl get crd -o name | grep 'ksquad.io$' || true)
+[ "${#CRDS[@]}" -gt 0 ] || { echo "no ksquad.io CRDs registered — chart drift" >&2; exit 1; }
+for crd in "${CRDS[@]}"; do
   kubectl wait --for=condition=Established --timeout=120s "$crd"
 done
+```
+
+Then assert the default toolchain catalog actually rendered (script STEP 2) —
+`defaultCatalog.enabled=true` must produce a non-empty catalog:
+
+```bash
+COUNT=$(kubectl -n k8squad-system get toolchains -o json | jq '.items | length')
+[ "$COUNT" -gt 0 ] || { echo "empty toolchain catalog — defaultCatalog.enabled=true rendered nothing" >&2; exit 1; }
 ```
 
 ## Step 3 — Apply the example squad
@@ -105,15 +134,44 @@ first miss:
 > **skip-with-reason** in the script rather than a silent pass. The credit-free
 > path above proves install + apply + catalog + full ref integrity.
 
-## Reaching the console
+## Running the control plane
 
-By default, exposure is **off** — the console and apiserver are `ClusterIP`
-Services. Reach the console with a port-forward:
+Steps 1–4 leave `controlPlane.enabled` at its `false` default, so **no
+operator/apiserver/console Deployment is rendered** — that path only proves the
+CRD + catalog + ref-integrity layer. To bring up the running control plane you
+must set `controlPlane.enabled=true`, and the chart then **fails closed** unless
+you also supply a Postgres secret and a NATS StorageClass:
+
+```bash
+helm upgrade --install k8squad config/helm \
+  --namespace k8squad-system --create-namespace \
+  --set tools.defaultCatalog.enabled=true \
+  --set modelConfig.default.model=claude-sonnet-4 \
+  --set controlPlane.enabled=true \
+  --set controlPlane.database.existingSecret=k8squad-db \
+  --set controlPlane.nats.persistence.storageClassName=<your-storage-class> \
+  --wait --timeout 120s
+```
+
+> ⚠️ Omitting either of the last two **aborts** the install:
+> `controlPlane.database.existingSecret` (or `.dsn` for dev) is required by
+> `database-secret.yaml`, and `controlPlane.nats.persistence.storageClassName` is
+> required by `nats.yaml` (the JetStream PVC never relies on the cluster-default
+> StorageClass). See [`config/helm/README.md`](../../config/helm/README.md) for
+> seeding `k8squad-db`.
+
+### Reaching the console
+
+With the control plane running, the console and apiserver are `ClusterIP`
+Services by default. Reach the console with a port-forward:
 
 ```bash
 kubectl -n k8squad-system port-forward svc/ksquad-console 8080:80
 # then open http://localhost:8080
 ```
+
+> The `ksquad-console` Service only exists when `controlPlane.enabled=true`. If
+> you only ran Steps 1–4 it is absent (`services "ksquad-console" not found`).
 
 To expose KSquad through a Gateway instead, see the **Gateway exposure matrix**
 below.
@@ -129,13 +187,22 @@ have installed a Gateway controller and its `GatewayClass` first.
 
 ### Enabling exposure
 
-The GatewayClass is the only required knob. Omit hostnames to expose by IP:
+Exposure targets the console/apiserver Services, so it **requires a running
+control plane** — all the `controlPlane.*` flags from
+[Running the control plane](#running-the-control-plane) carry into this command.
+`gateway.yaml` fails fast on five conditions: `controlPlane.enabled`, a non-empty
+`gatewayClassName`, `certSecretName` when the https listener is on, non-identical
+hostnames, and at least one enabled listener. With the control plane up, the
+GatewayClass is the only additional required knob; omit hostnames to expose by IP:
 
 ```bash
 helm upgrade --install k8squad config/helm \
   --namespace k8squad-system --create-namespace \
   --set tools.defaultCatalog.enabled=true \
   --set modelConfig.default.model=claude-sonnet-4 \
+  --set controlPlane.enabled=true \
+  --set controlPlane.database.existingSecret=k8squad-db \
+  --set controlPlane.nats.persistence.storageClassName=<your-storage-class> \
   --set exposure.gateway.enabled=true \
   --set exposure.gateway.gatewayClassName=kgateway \
   --wait --timeout 120s
@@ -157,17 +224,20 @@ The board blesses **kgateway** as the documented default GatewayClass. Any
 conformant Gateway API provider works — set `exposure.gateway.gatewayClassName`
 to the class your controller registered:
 
-| Provider | `gatewayClassName` | Status | Notes |
-|----------|--------------------|--------|-------|
+| Provider | `gatewayClassName` | Tier | Notes |
+|----------|--------------------|------|-------|
 | **kgateway** | `kgateway` | **Blessed (default)** | Envoy-based; honors `timeouts.request: 0s` (see SSE note). The documented reference path. |
-| Cilium | `cilium` | Supported | Cluster-mesh native; verify the SSE timeout behavior per your Cilium version. |
-| Envoy Gateway | `envoy` (as registered) | Supported | Envoy-based; honors `0s` request timeout. |
-| Istio | `istio` | Supported | Set the class your Istio install registered; verify SSE timeout conformance. |
-| Traefik | `traefik` | Supported | Verify Extended-conformance timeout support before relying on long-lived streams. |
+| Cilium | `cilium` | Expected — untested | Cluster-mesh native; verify the SSE timeout behavior per your Cilium version. |
+| Envoy Gateway | `eg` (as registered) | Expected — untested | Envoy-based; honors `0s` request timeout. |
+| Istio | `istio` | Expected — untested | Set the class your Istio install registered; verify SSE timeout conformance. |
+| Traefik | `traefik` | Expected — untested | Verify Extended-conformance timeout support before relying on long-lived streams. |
 
-> The `gatewayClassName` values above are the common defaults each controller
-> registers — confirm the exact name with
-> `kubectl get gatewayclass` on your cluster and pass that value.
+> **No Gateway provider — including kgateway — is exercised in CI.** The chart's
+> `gateway_exposure_test.go` guards are pure `helm template` renders; they never
+> reach a running controller or a conformance suite. "Blessed" is a board
+> decision, and "Expected — untested" means the class is standard but KSquad does
+> not measure it. Confirm the exact class name with `kubectl get gatewayclass` on
+> your cluster and pass that value.
 
 ### ⚠️ SSE / long-lived streams — Extended conformance, verify per class
 
@@ -201,7 +271,17 @@ its own host (it then owns `/` there, collision-free by host):
 ```
 
 To terminate TLS at the Gateway, flip `exposure.gateway.listeners.https.enabled=true`
-and supply `exposure.gateway.listeners.https.certSecretName`.
+and supply `exposure.gateway.listeners.https.certSecretName`. Set
+`exposure.gateway.httpsRedirect=true` to render the edge http→https redirect.
+
+> 🔒 **HTTP-only exposure downgrades the session cookie.** When the Gateway is
+> enabled with the https listener **off**, the chart auto-emits
+> `KSQUAD_SECURE_COOKIES=false` (`_helpers.tpl`), resolving
+> `controlPlane.apiserver.secureCookies` to `false` so the console doesn't bounce
+> every post-login navigation back to `/login`. The consequence: the opaque
+> `ksquad_session` token crosses the network in cleartext with no `Secure`
+> attribute. The HTTP-only form is a **lab/LAN path, not production** — prefer the
+> TLS variant (`https.enabled=true` + `certSecretName`) as the primary exposure.
 
 ## Next steps
 
