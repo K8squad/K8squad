@@ -1,0 +1,194 @@
+# crd-doc-meta.yaml — editorial sidecar for hack/gen-crd-reference-docs.py (ISI-8505).
+#
+# This file carries ONLY the facts that do NOT live in the CRD OpenAPI schema and
+# therefore cannot be generated from config/crd/bases: the owning controller (or
+# spec-only semantics) and a minimal valid YAML example per kind.
+#
+# Everything else on each generated page — group/version/kind, scope, spec field
+# tables with types/defaults/validation, and status condition tables — is read
+# straight from config/crd/bases/*.yaml (controller-gen output of the api/v1alpha1
+# +kubebuilder markers), so the field tables cannot drift from code. See
+# `make verify-codegen` (ISI-3297) for the markers->bases drift gate that sits
+# upstream of this one.
+#
+# Keys are the CRD singular name (metadata.names.singular). Keep in lockstep with
+# the 13 ksquad.io CRDs. hack/gen-crd-reference-docs.py fails closed if a CRD base
+# has no entry here, or an entry here has no CRD base.
+
+run:
+  controller: "Run reconciler — `For(&Run{})` (internal/controller). Drives the full Run lifecycle: sandbox provisioning, toolchain RBAC grant, LLM interaction accounting, phase/condition status."
+  example: |
+    apiVersion: ksquad.io/v1alpha1
+    kind: Run
+    metadata:
+      name: fix-login-bug
+      namespace: team-platform
+    spec:
+      projectRef:
+        name: web-app
+      teamRef:
+        name: platform
+      workItemRef: "a1b2c3d4-1111-4222-8333-444455556666"
+
+team:
+  controller: "Team reconciler — `For(&Team{})` (internal/controller). Provisions the Team namespace per `namespaceStrategy`, materializes the default-deny NetworkPolicy baseline, resolves member Agents, and manages the egress proxy routing."
+  example: |
+    apiVersion: ksquad.io/v1alpha1
+    kind: Team
+    metadata:
+      name: platform
+      namespace: ksquad-system
+    spec:
+      namespaceStrategy: perTeam
+
+project:
+  controller: "Project reconciler — `For(&Project{})` (internal/controller). Reconciles repo sync/auth, review automation, and materializes the referenced EgressPolicy as NetworkPolicies in each squad namespace that works the Project."
+  example: |
+    apiVersion: ksquad.io/v1alpha1
+    kind: Project
+    metadata:
+      name: web-app
+      namespace: team-platform
+    spec:
+      repo:
+        url: https://github.com/acme/web-app
+
+mcpserver:
+  controller: "MCPServer reconciler — `For(&MCPServer{})` (internal/controller). Probes the server, discovers and records its tool catalog in status, and resolves `egressRef` for run-time egress."
+  example: |
+    apiVersion: ksquad.io/v1alpha1
+    kind: MCPServer
+    metadata:
+      name: github-tools
+      namespace: team-platform
+    spec:
+      transport: stdio
+      command: /usr/local/bin/mcp-github
+
+otelconfig:
+  controller: "OTelConfig reconciler — `For(&OTelConfig{})` (internal/controller). Cluster-scoped singleton; reconciles the observability signal pipeline (traces/metrics/logs) and reports enabled signals in status."
+  example: |
+    apiVersion: ksquad.io/v1alpha1
+    kind: OTelConfig
+    metadata:
+      name: cluster
+    spec:
+      endpoint: otel-collector.observability.svc:4317
+
+agent:
+  controller: "Spec-only — no dedicated controller. An Agent is dereferenced during Team/Run assembly (roleRef + runtimeRef + credentialSecretRef resolved into the run's capability manifest); it has no status and is never reconciled on its own."
+  example: |
+    apiVersion: ksquad.io/v1alpha1
+    kind: Agent
+    metadata:
+      name: backend-dev
+      namespace: team-platform
+    spec:
+      roleRef:
+        name: senior-engineer
+      runtimeRef:
+        name: claude-code
+      credentialSecretRef:
+        name: anthropic-api-key
+
+agentruntime:
+  controller: "Spec-only — no dedicated controller. An AgentRuntime is dereferenced by Agent.spec.runtimeRef to select the coding-agent flavor and image; it has no status and is never reconciled on its own."
+  example: |
+    apiVersion: ksquad.io/v1alpha1
+    kind: AgentRuntime
+    metadata:
+      name: claude-code
+      namespace: team-platform
+    spec:
+      type: claude-code
+
+role:
+  controller: "Spec-only — no dedicated controller. A Role is dereferenced by Agent.spec.roleRef to supply the system prompt (promptRef) and role semantics; it has no status and is never reconciled on its own."
+  example: |
+    apiVersion: ksquad.io/v1alpha1
+    kind: Role
+    metadata:
+      name: senior-engineer
+      namespace: team-platform
+    spec:
+      promptRef:
+        name: senior-engineer-prompt
+
+skill:
+  controller: "Spec-only — no dedicated controller. A Skill is dereferenced and mounted into a run's capability manifest; it has no status and is never reconciled on its own."
+  example: |
+    apiVersion: ksquad.io/v1alpha1
+    kind: Skill
+    metadata:
+      name: code-review
+      namespace: team-platform
+    spec:
+      source:
+        type: git
+        git:
+          repoRef: acme-skills
+          ref: main
+          path: code-review
+
+toolchain:
+  controller: "Spec-only — no dedicated controller. A Toolchain is dereferenced during run assembly to pin tool images/versions and drive the toolchain RBAC grant; it has no status and is never reconciled on its own."
+  example: |
+    apiVersion: ksquad.io/v1alpha1
+    kind: Toolchain
+    metadata:
+      name: go-stack
+      namespace: team-platform
+    spec:
+      versions:
+        - version: "1.26"
+          image: ghcr.io/acme/toolchain-go:1.26
+
+modelconfig:
+  controller: "Spec-only — no dedicated controller. Rendered by config/helm as a singleton named `default` (`modelConfig.default.model` is a required Helm value); dereferenced for model routing. It has no status and is never reconciled on its own."
+  example: |
+    apiVersion: ksquad.io/v1alpha1
+    kind: ModelConfig
+    metadata:
+      name: default
+      namespace: ksquad-system
+    spec:
+      model: claude-opus-4-8
+
+egresspolicy:
+  controller: |
+    Spec-only — **no dedicated controller BY DESIGN** (arch §9.2/§12.2, AD-7, D5: egress is policy, not hardcode). An EgressPolicy is the explicit allowlist layered on top of the squad namespace's default-deny baseline and is enforced through four cooperating paths rather than a reconciler of its own:
+    - Project reconciler materializes it as NetworkPolicies in each squad namespace (`pkg/networkpolicy/manager.go`).
+    - Team egress proxy routing consumes the `proxy` block (`internal/controller` Team path).
+    - MCPServer reconciler resolves `egressRef` for server egress (`internal/controller` MCPServer path).
+    - Run-time probe guard enforces the allowlist at execution (`pkg/probeegress/guard.go`).
+    Its status conditions are written by the Project reconciler during materialization.
+  example: |
+    apiVersion: ksquad.io/v1alpha1
+    kind: EgressPolicy
+    metadata:
+      name: model-endpoints
+      namespace: team-platform
+    spec:
+      allow:
+        - to:
+            cidr: 0.0.0.0/0
+          ports:
+            - protocol: TCP
+              port: "443"
+
+rolepool:
+  controller: "Spec-only — no dedicated controller (`For(...)`). A RolePool declares a standing warm-pool target (min/max) for a role+runtime; the warm-pool subsystem (`pkg/warmpool/rolepool_prod.go`) consumes the spec and writes `status` (pod/standing/target/observedGeneration). It is not reconciled by a controller registered on the RolePool type."
+  example: |
+    apiVersion: ksquad.io/v1alpha1
+    kind: RolePool
+    metadata:
+      name: backend-dev-pool
+      namespace: team-platform
+    spec:
+      roleRef:
+        name: senior-engineer
+      runtimeRef:
+        name: claude-code
+      standing:
+        min: 1
+        max: 3
