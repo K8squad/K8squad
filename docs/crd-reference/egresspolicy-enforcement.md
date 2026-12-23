@@ -147,10 +147,21 @@ When a squad's egress rides a proxy, the Team controller resolves the proxy targ
 - **stdio transport short-circuits** (`egress.go:63`): an stdio MCPServer with a
   dangling `egressRef` passes, by design — it rides the sandbox pod's NetworkPolicy.
 
-### 4. Run-time egress guard (dial-seam allowlist)
+### 4. Run-time egress guards (two distinct seams)
 
-The run-time guard applies the squad's **`spec.allow` CIDR** declaration at a dial seam
-so a high-trust component can never reach past what a squad's Runs could reach.
+Enforcement at run time is split across **two independent guards** that live in
+different packages and close different seams. Neither reads `EgressPolicy.spec.allow`
+*and* the NetworkPolicy path at once — keep them apart:
+
+| Guard | Package / file | Seam | Reads |
+|-------|----------------|------|-------|
+| Credential test-connection probe (4a) | `pkg/probeegress/guard.go` (ISI-3891) | apiserver `POST /api/credentials/{name}/test` dial | `EgressPolicy.spec.allow` CIDR allowlist |
+| Run dispatch-time guard (4b) | `pkg/controller/rundrive/egress_guard.go` (ISI-7705) | Run dispatch, `buildTask` endpoint resolution | resolved model endpoint + namespace egress NetworkPolicy posture |
+
+#### 4a. Credential test-connection probe guard (`pkg/probeegress`)
+
+This guard applies the squad's **`spec.allow` CIDR** declaration at a dial seam so a
+high-trust component can never reach past what a squad's Runs could reach.
 
 - `pkg/probeegress/guard.go` gathers the allowlist (`allowlist`, `guard.go:252`): every
   `EgressPolicy` in the namespace **plus** every `EgressPolicy` a `Project` references
@@ -175,12 +186,40 @@ so a high-trust component can never reach past what a squad's Runs could reach.
   `169.254.169.254`) / unspecified / multicast regardless of the allowlist. The
   invariant is **"test-connection only reaches what a Run could reach."**
 
-> **Doc-accuracy note (ISI-8506):** the ISI-8503 plan referenced this guard as
-> `rundrive/egress_guard.go`. That file does not exist in the tree. The run-time
-> allowlist guard is `pkg/probeegress` and is applied in
-> `internal/apiserver/credentialtest.go`. The guard enforces the credential
-> test-connection dial seam; enforcement on the *sandbox pods themselves* is the
-> NetworkPolicy path (§1–2) enforced by the CNI, not a per-dial guard.
+#### 4b. Run dispatch-time egress guard (`pkg/controller/rundrive/egress_guard.go`)
+
+This guard does **not** read `EgressPolicy`. It is an endpoint-aware check that fails a
+Run fast at dispatch when the sandbox would be unable to reach its model endpoint under
+the egress NetworkPolicy posture that §1–2 produce — so the Run is parked with a clear
+condition instead of hanging ~134s on TCP SYN retries then surfacing as a
+`zombie_no_sandbox` (ISI-7686, the bug this guard closes).
+
+- `guardDispatchEgress` (`dispatch.go:568`) runs inside `buildTask`'s endpoint
+  resolution — the one seam that sees the resolved endpoint for **every** Run, cold-boot
+  and warm-bind alike. It fails the dispatch only when **all three** hold:
+  1. the resolved endpoint host is an **external FQDN** (`modelendpoint.ClassifyEndpointURL`
+     — the same classification the Team controller's BYO netpol logic uses; an IP or
+     in-cluster service DNS name is netpol-matchable and never trips it),
+  2. the sandbox carries **no effective forward proxy** for that host
+     (`KSQUAD_SANDBOX_HTTPS_PROXY`/`HTTP_PROXY` blank, or `NO_PROXY` covers it), and
+  3. the Run's namespace carries an **egress NetworkPolicy** (the Team default-deny
+     posture — the same §1 baseline).
+- When it fires, the driver detects it via `IsEgressBlocked` (`driver.go:905`/`:962`)
+  and stamps the `SandboxEgressBlocked` Run condition
+  (`ConditionSandboxEgressBlocked`, `driver.go:1073`), parking the Run terminally
+  rather than letting it hang.
+
+Its link to `EgressPolicy` is **indirect**: it reacts to the NetworkPolicy posture that
+the Team path derives (partly) from `EgressPolicy.spec.proxy` (§1–2); it never
+dereferences an `EgressPolicy` itself.
+
+> **Doc-accuracy note (ISI-8506 / follow-up ISI-8521):** the ISI-8503 plan named a
+> single run-time guard at `rundrive/egress_guard.go`. The tree actually has **two**
+> run-time guards (4a, 4b above): `pkg/probeegress/guard.go` enforces the credential
+> test-connection dial seam against `spec.allow`, and
+> `pkg/controller/rundrive/egress_guard.go` (ISI-7705) is the endpoint-aware dispatch
+> guard. Enforcement on the *sandbox pods themselves* is neither of these — it is the
+> NetworkPolicy path (§1–2) enforced by the CNI.
 >
 > Two Go doc comments on `EgressPolicy` still describe a non-existent "Project
 > reconciler [that] materializes it as NetworkPolicies" and a "reconciler [that]
