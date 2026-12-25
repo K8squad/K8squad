@@ -394,7 +394,11 @@ func EnsureSkillConfigMaps(ctx context.Context, c client.Client, run *api.Run, s
 			if !apierrors.IsNotFound(err) {
 				return fmt.Errorf("read skill configmap %s/%s: %w", cm.Namespace, cm.Name, err)
 			}
-			if err := c.Create(ctx, cm); err != nil {
+			// ISI-8549: per-run names are deterministic, so a requeued lap can
+			// race a stale read and hit a map an earlier lap created. Adopt it
+			// (owner ref is already set); the Get-Update path above converges
+			// content once the read is fresh.
+			if err := c.Create(ctx, cm); err != nil && !apierrors.IsAlreadyExists(err) {
 				return fmt.Errorf("create skill configmap %s/%s: %w", cm.Namespace, cm.Name, err)
 			}
 			continue
@@ -513,7 +517,12 @@ func EnsureMCPConfigMap(ctx context.Context, c client.Client, run *api.Run, endp
 		if !apierrors.IsNotFound(err) {
 			return fmt.Errorf("read mcp configmap %s/%s: %w", desired.Namespace, desired.Name, err)
 		}
-		return c.Create(ctx, desired)
+		// ISI-8549: same deterministic-name race as the skill maps - an
+		// AlreadyExists from an earlier lap is benign; adopt and continue.
+		if err := c.Create(ctx, desired); err != nil && !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("create mcp configmap %s/%s: %w", desired.Namespace, desired.Name, err)
+		}
+		return nil
 	}
 	existing.Labels = desired.Labels
 	existing.Data = desired.Data
