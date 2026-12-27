@@ -604,9 +604,17 @@ func main() {
 			recallhealth.Boot(recallhealth.ReasonMemoryOpenFailed)
 		} else {
 			ctxDeps.Memory = memory.NewReadService(memStore, memory.NewEmbedder(memCfg))
+			// ISI-8435 WS-C READ arm (ISI-8594): the trusted project-rules tier's
+			// resolver. The same open store that backs the golden-path WRITE arm
+			// (writer + superseder below) backs the read: this resolves a project's
+			// CURRENT trusted golden_path rules (provenance-fenced, project-keyed,
+			// invalidated_at IS NULL) into the assembler's trusted tier. Nil when the
+			// store does not open — the trusted tier stays empty, the same fail-open
+			// tolerance as the untrusted-recall tier above.
+			ctxDeps.GoldenPath = memory.NewGoldenPathReadService(memStore)
 			goldenPathWriter = memory.NewWriteService(memStore, memory.NewEmbedder(memCfg))
 			goldenPathSuperseder = memStore
-			ctrl.Log.Info("memory recall wired (fresh + pinned arms)", "embedderEndpoint", memCfg.EmbedderEndpoint)
+			ctrl.Log.Info("memory recall wired (fresh + pinned arms); golden-path trusted tier wired (read arm)", "embedderEndpoint", memCfg.EmbedderEndpoint)
 			if memCfg.EmbedderEndpoint == "" {
 				recallhealth.Boot(recallhealth.ReasonEmbedderFallback)
 			}

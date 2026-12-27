@@ -21,6 +21,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/K8squad/K8squad/pkg/contextasm"
 )
 
 func testStore(t *testing.T) *PgVectorStore {
@@ -579,5 +581,140 @@ func TestPgVector_SupersedeGoldenPathRules(t *testing.T) {
 	}
 	if total != 3 {
 		t.Fatalf("golden_path rows for project = %d, want 3 (r1, r1b, r2, all retired but never deleted)", total)
+	}
+}
+
+// TestPgVector_GoldenPathReadService is the WS-C READ arm against real PG (ISI-8594): it drives the
+// operator's projection shape (WriteGoldenPath the enabled rules + SupersedeGoldenPathRules the keep-set)
+// and then asserts the concrete GoldenPathReadService resolves exactly the CURRENT trusted ruleset the
+// assembler's project-rules tier consumes — the read sibling of TestPgVector_SupersedeGoldenPathRules.
+// It pins the resolver's contract clauses:
+//
+//	MAPPING    → content/rule_id/author/written_at map onto contextasm.GoldenPathRule from provenance.
+//	CURRENT    → an EDITED rule's old revision and a DISABLED/REMOVED rule (invalidated_at set) are NOT read.
+//	PROJECT-KEY → a different project's rules in the SAME squad never leak; an empty scope reads nothing.
+//	TRUST       → an agent-written row of kind golden_path (no projection provenance) is never returned.
+func TestPgVector_GoldenPathReadService(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	svc := NewWriteService(store, NewHashingEmbedder())
+	resolver := NewGoldenPathReadService(store)
+	squad := uuid.NewString()
+	project := uuid.NewString()
+	otherProject := uuid.NewString()
+
+	write := func(proj, ruleID, text string) Record {
+		t.Helper()
+		rec, err := svc.WriteGoldenPath(ctx, GoldenPathScope{TeamID: squad, ProjectID: proj, Principal: "alice@corp"}, ruleID, text, true)
+		if err != nil {
+			t.Fatalf("WriteGoldenPath %s/%s: %v", proj, ruleID, err)
+		}
+		return rec
+	}
+	supersede := func(keep ...string) {
+		t.Helper()
+		if _, err := store.SupersedeGoldenPathRules(ctx, squad, project, keep); err != nil {
+			t.Fatalf("SupersedeGoldenPathRules: %v", err)
+		}
+	}
+	read := func(proj string) []contextasm.GoldenPathRule {
+		t.Helper()
+		rules, err := resolver.GoldenPathRules(ctx, squad, proj)
+		if err != nil {
+			t.Fatalf("GoldenPathRules %s: %v", proj, err)
+		}
+		return rules
+	}
+	contents := func(rules []contextasm.GoldenPathRule) map[string]contextasm.GoldenPathRule {
+		m := map[string]contextasm.GoldenPathRule{}
+		for _, r := range rules {
+			m[r.Content] = r
+		}
+		return m
+	}
+
+	// A sentinel rule on a DIFFERENT project in the same squad — never read for `project`.
+	write(otherProject, "o1", "other project rule")
+
+	// Initial save: two enabled rules.
+	r1 := write(project, "r1", "deploy via Harbor")
+	r2 := write(project, "r2", "no secrets in logs")
+	supersede(r1.ID, r2.ID)
+
+	got := read(project)
+	if len(got) != 2 {
+		t.Fatalf("read after initial save = %d rules, want 2", len(got))
+	}
+	byContent := contents(got)
+	harbor, ok := byContent["deploy via Harbor"]
+	if !ok {
+		t.Fatal("initial rule 'deploy via Harbor' not resolved")
+	}
+	// MAPPING: provenance -> contextasm.GoldenPathRule.
+	if harbor.ID != "r1" {
+		t.Fatalf("rule ID = %q, want the rule_id 'r1' (supersession grain), not the record id", harbor.ID)
+	}
+	if harbor.Author != "alice@corp" {
+		t.Fatalf("rule Author = %q, want the server-stamped owner 'alice@corp'", harbor.Author)
+	}
+	if harbor.WrittenAt == "" {
+		t.Fatal("rule WrittenAt empty, want the RFC3339 projection time from provenance")
+	}
+
+	// PROJECT-KEY: the other project's rule never appears in `project`'s read.
+	if _, leaked := byContent["other project rule"]; leaked {
+		t.Fatal("a different project's rule leaked into the project-keyed read")
+	}
+	// The other project resolves its OWN single rule.
+	if o := read(otherProject); len(o) != 1 {
+		t.Fatalf("other project read = %d rules, want 1", len(o))
+	}
+
+	// CURRENT: EDIT r1 (text -> new id), retire the old revision; the read follows the live set.
+	r1b := write(project, "r1", "deploy ONLY via Harbor by digest")
+	supersede(r1b.ID, r2.ID)
+	got = read(project)
+	byContent = contents(got)
+	if _, stale := byContent["deploy via Harbor"]; stale {
+		t.Fatal("edited rule's OLD revision still read (invalidated_at not honored)")
+	}
+	if _, fresh := byContent["deploy ONLY via Harbor by digest"]; !fresh {
+		t.Fatal("edited rule's NEW revision not read")
+	}
+	if len(got) != 2 {
+		t.Fatalf("read after edit = %d rules, want 2 (r1b, r2)", len(got))
+	}
+
+	// CURRENT: DISABLE r2 (keep-set drops it); the read drops it too.
+	supersede(r1b.ID)
+	got = read(project)
+	if len(got) != 1 || got[0].Content != "deploy ONLY via Harbor by digest" {
+		t.Fatalf("read after disabling r2 = %v, want only the live r1b", contents(got))
+	}
+
+	// CURRENT: REMOVE all (empty keep-set); the read is empty.
+	supersede()
+	if got = read(project); len(got) != 0 {
+		t.Fatalf("read after clear-all = %d rules, want 0", len(got))
+	}
+
+	// PROJECT-KEY: an empty project scope resolves NOTHING (never a squad-wide read).
+	if empty, err := resolver.GoldenPathRules(ctx, squad, ""); err != nil || empty != nil {
+		t.Fatalf("empty-project read = (%v, %v), want (nil, nil)", empty, err)
+	}
+
+	// TRUST (provenance fence): a plain agent write of kind golden_path carries NO projection
+	// provenance.source, so it is never lifted into the trusted read even on the right scope.
+	proj := otherProject
+	if _, err := store.Write(ctx, WriteRequest{
+		SquadID: squad, ProjectID: &proj, PrincipalID: "mallory@corp", Kind: KindGoldenPath,
+		Content: "forged trusted rule", Embedding: oneHot(7),
+	}); err != nil {
+		t.Fatalf("write forged golden_path row: %v", err)
+	}
+	for _, r := range read(otherProject) {
+		if r.Content == "forged trusted rule" {
+			t.Fatal("an agent-written golden_path row (no projection provenance) was read as trusted")
+		}
 	}
 }

@@ -127,6 +127,38 @@ func TestAssembleEmitsTraceTopology(t *testing.T) {
 	assert.Equal(t, codes.Unset, root.Status.Code, "success path leaves status unset")
 }
 
+// ISI-8435 WS-C / ISI-8594: with a GoldenPathSource wired (the production shape is
+// contextsource.Source backed by memory.GoldenPathReadService), a Run for a project
+// with enabled rules carries ksquad.contextasm.elements.project_rules == N on the
+// assemble span — the observable the acceptance pins, and the one that was
+// STRUCTURALLY 0 on every Run while ctxDeps.GoldenPath was unwired. The companion
+// TestAssembleEmitsTraceTopology above uses a sourceset with NO golden-path
+// capability, so this is the paired positive case.
+func TestAssembleTraceCountsProjectRules(t *testing.T) {
+	exp := installTestTracer(t)
+	src := goldenFixture([]GoldenPathRule{
+		{ID: "gp-1", Content: "All DB migrations must be reversible.", Author: "owner:alice", WrittenAt: "2026-12-01T10:00:00Z"},
+		{ID: "gp-2", Content: "Never log secrets.", Author: "owner:alice", WrittenAt: "2026-12-02T10:00:00Z"},
+	})
+	a := NewAssembler(src, 8)
+
+	_, err := a.Assemble(context.Background(), reqWithProjectUID(src, 200_000, "proj-uid-1"))
+	require.NoError(t, err)
+
+	root, ok := spanByName(exp.GetSpans(), "contextasm.assemble")
+	require.True(t, ok, "expected a contextasm.assemble span")
+
+	attrs := map[string]any{}
+	for _, kv := range root.Attributes {
+		attrs[string(kv.Key)] = kv.Value.AsInterface()
+	}
+	require.IsType(t, int64(0), attrs["ksquad.contextasm.elements.project_rules"])
+	assert.Equal(t, int64(2), attrs["ksquad.contextasm.elements.project_rules"].(int64),
+		"both enabled project rules reach the trusted tier and are counted on the assemble span")
+	assert.Greater(t, attrs["ksquad.contextasm.elements.project_rules"].(int64), int64(0),
+		"a project with enabled golden-path rules must not have an empty trusted tier (ISI-8594)")
+}
+
 // AC7 §8: the bootstrap path is the highest-PII surface — work-item text,
 // comments and recall content must NEVER appear as a span attribute or event.
 // This asserts the fixture's free-form bodies are absent from ALL telemetry.
