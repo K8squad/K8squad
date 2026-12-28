@@ -91,7 +91,7 @@ func (r *GoldenPathReadService) GoldenPathRules(ctx context.Context, teamID, pro
 		   AND kind = $2
 		   AND invalidated_at IS NULL
 		   AND provenance->>'source' = $3
-		   AND project_id = $4::uuid
+		   AND project_id = $4
 		 ORDER BY created_at ASC, id ASC`
 	rows, err := r.store.Pool().Query(ctx, q, teamID, KindGoldenPath, ProvenanceSourceGoldenPath, projectID)
 	if err != nil {
