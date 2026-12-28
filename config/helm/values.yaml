@@ -220,6 +220,18 @@ controlPlane:
     replicas: 1
     resources: {}
     extraEnv: []
+    # Service exposure (ISI-8640). Default ClusterIP — reach the console via
+    # `kubectl port-forward` or the Gateway (exposure.gateway). Set
+    # type=LoadBalancer to expose a direct LAN VIP; on MetalLB pin a
+    # DETERMINISTIC address via the annotation (preferred over the deprecated
+    # spec.loadBalancerIP) so a re-create keeps the same IP:
+    #   service:
+    #     type: LoadBalancer
+    #     annotations:
+    #       metallb.io/loadBalancerIPs: "10.0.0.221"
+    service:
+      type: ClusterIP
+      annotations: {}
 
   memory:
     replicas: 1
@@ -338,6 +350,14 @@ exposure:
     # Extra annotations/labels on the Gateway object (controller-specific tuning).
     annotations: {}
     labels: {}
+    # Gateway API `spec.infrastructure` (GEP-1762) — labels/annotations the
+    # Gateway controller propagates onto the generated LoadBalancer Service. On
+    # MetalLB pin a DETERMINISTIC LB VIP here so the board keeps its address
+    # across a re-create (ISI-8640):
+    #   infrastructure:
+    #     annotations:
+    #       metallb.io/loadBalancerIPs: "10.0.0.219"
+    infrastructure: {}
 
 namespace:
   # Create the control-plane namespace as a chart resource.

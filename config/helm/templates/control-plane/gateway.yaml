@@ -36,6 +36,15 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
+  {{- with $g.infrastructure }}
+  {{- /* GEP-1762: labels/annotations the Gateway controller propagates onto the
+       generated LoadBalancer Service. On MetalLB pin a DETERMINISTIC LB VIP so
+       the board keeps its address across a re-create (ISI-8640):
+         exposure.gateway.infrastructure:
+           annotations: { metallb.io/loadBalancerIPs: "10.0.0.219" } */}}
+  infrastructure:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   # REFERENCE only — the Gateway controller owns the GatewayClass; the chart
   # never creates one. Validated non-empty above.
   gatewayClassName: {{ $g.gatewayClassName | quote }}
