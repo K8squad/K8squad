@@ -75,7 +75,7 @@ jobs:
 
       - name: golangci-lint
         if: steps.guard.outputs.present == 'true'
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         # Memory cap for the self-hosted gitrunner (7.8 GB VM). Unbounded, golangci-lint
         # peaked ~7.7 GB RSS / 16-18 GB vm and triggered a global OOM-kill of the runner
         # (ISI-2614, parent ISI-2612). Host-side GOMEMLIMIT alone is a soft limit and can't
@@ -362,7 +362,7 @@ jobs:
 
       - name: golangci-lint
         if: steps.guard.outputs.present == 'true'
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         # Same OOM containment as the go leg (ISI-2614/ISI-2612): serial analysis under the
         # self-hosted gitrunner's cgroup cap.
         env:
