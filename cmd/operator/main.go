@@ -70,6 +70,7 @@ import (
 	clienta2a "github.com/K8squad/K8squad/internal/a2a"
 	"github.com/K8squad/K8squad/internal/cifailuredispatch"
 	"github.com/K8squad/K8squad/internal/discussion"
+	"github.com/K8squad/K8squad/internal/execmemdispatch"
 	"github.com/K8squad/K8squad/internal/issuedispatch"
 	"github.com/K8squad/K8squad/internal/memory"
 	"github.com/K8squad/K8squad/internal/mentiondispatch"
@@ -1498,6 +1499,14 @@ func main() {
 			if serr != nil {
 				ctrl.Log.Error(serr, "a2a follow-settlement writer disabled: OnDone will not persist the durable settlement marker (S2 reaper will be blind to post-restart stragglers)")
 			}
+			// ISI-8644 / ADR-0006: persist the operator's dispatch lifecycle
+			// through the MemKeys execution-memory seam — resume-first +
+			// progress on spawn (OnSpawn), settle on terminal (below). NoOp when
+			// MEMKEYS_* is unset (execmemory.FromEnv → nil port), so an
+			// unconfigured operator's dispatch path is byte-for-byte unchanged.
+			// Best-effort throughout: a MemKeys outage never fails a run.
+			execMem := execmemdispatch.FromEnv(os.Getenv, execmemdispatch.OperatorActor)
+			a2aDispatcher.OnSpawn = execMem.OnSpawn
 			a2aDispatcher.OnDone = func(a2aTaskID, runID string, res clienta2a.Result, followErr error) {
 				outcome := clienta2a.SettleOutcome(res, followErr)
 				// ISI-5028 observability gap: a cleanly terminal FAILURE carries the
@@ -1527,6 +1536,15 @@ func main() {
 							"run.id", runID, "a2a.task.id", a2aTaskID)
 					}
 				}
+				// ISI-8644 / ADR-0006: mirror the lap's terminal outcome into
+				// execution memory (all three SettleOutcome states, matching the
+				// durable marker). Augmentation only — recorded after the
+				// correctness-critical marker, best-effort, never on the path.
+				settleDetail := res.Status.Reason
+				if followErr != nil {
+					settleDetail = followErr.Error()
+				}
+				execMem.RecordSettle(a2aTaskID, runID, outcome, settleDetail)
 				// A follow ERROR is not proof the agent is done (a transient
 				// SSE/network blip on a live run must not tear down a healthy
 				// sandbox and force a re-dispatch). Leave the pod in place — the

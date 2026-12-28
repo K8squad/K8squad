@@ -64,6 +64,17 @@ type Dispatcher struct {
 	// lap that settled, not just the run.
 	OnDone func(a2aTaskID, runID string, res Result, err error)
 
+	// OnSpawn, if set, is invoked the moment a dispatch lap is accepted by the
+	// shim (after Begin, before the SSE follow) — the symmetric spawn-side seam
+	// to OnDone (ISI-8644). Like OnDone it runs on the background follow
+	// goroutine, so it is OFF Submit's critical path: a slow hook never delays
+	// dispatch returning once the task is accepted. It carries the same
+	// (a2aTaskID, runID) pair OnDone does, so a consumer can bracket the lap's
+	// lifecycle (spawn → terminal) keyed on the exact lap. The operator wires it
+	// to the MemKeys execution-memory seam (resume-first + progress-on-spawn);
+	// a nil hook leaves dispatch byte-for-byte unchanged.
+	OnSpawn func(a2aTaskID, runID string)
+
 	follows sync.WaitGroup
 
 	// followsMu guards live, the per-run in-flight follow count. It is the
@@ -111,6 +122,13 @@ func (d *Dispatcher) Submit(ctx context.Context, a2aTaskID, runID string) error 
 		// following" for a run whose OnDone is mid-flight (that window is
 		// exactly the leak the marker+oracle close together — ADR-0020 §2.3).
 		defer d.followLeave(runID)
+		// ISI-8644: the spawn-side seam fires here — the task is accepted
+		// (Begin returned) but the SSE follow has not started — so progress is
+		// recorded as soon as execution begins, on the background goroutine
+		// rather than Submit's critical path. nil hook => no-op.
+		if d.OnSpawn != nil {
+			d.OnSpawn(a2aTaskID, runID)
+		}
 		res, ferr := d.Client.Follow(bg, sess, d.sinkFor(runID))
 		if d.OnDone != nil {
 			d.OnDone(a2aTaskID, runID, res, ferr)
