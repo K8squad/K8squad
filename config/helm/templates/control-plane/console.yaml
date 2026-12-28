@@ -67,7 +67,12 @@ metadata:
   namespace: {{ $ns }}
   labels:
     {{- include "k8squad.componentLabels" (dict "root" $ "component" $c) | nindent 4 }}
-  {{- with .Values.controlPlane.console.service.annotations }}
+  {{- /* Default `service` to an empty dict so a `helm upgrade --reuse-values`
+       of a pre-ISI-8640 release (whose stored values predate this key, so the
+       chart default is NOT merged in) renders ClusterIP instead of panicking
+       on a nil `.service` — mirrors the `| default dict` idiom used above. */}}
+  {{- $svc := .Values.controlPlane.console.service | default dict }}
+  {{- with $svc.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
@@ -80,7 +85,7 @@ spec:
          controlPlane.console.service:
            type: LoadBalancer
            annotations: { metallb.io/loadBalancerIPs: "10.0.0.221" } */}}
-  type: {{ .Values.controlPlane.console.service.type | default "ClusterIP" }}
+  type: {{ $svc.type | default "ClusterIP" }}
   selector:
     {{- include "k8squad.componentSelectorLabels" (dict "root" $ "component" $c) | nindent 4 }}
   ports:

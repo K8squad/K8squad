@@ -60,6 +60,22 @@ func TestConsoleServiceDefaultClusterIP(t *testing.T) {
 	}
 }
 
+// nil `.service` must not panic. A `helm upgrade --reuse-values` of a release
+// created before ISI-8640 reuses stored values that predate the `service` key
+// and does NOT merge the chart default, so the template sees a nil
+// `controlPlane.console.service`. `--set-json ...=null` reproduces that in a
+// render. The template must default it to a ClusterIP Service, not fail.
+func TestConsoleServiceNilReuseValues(t *testing.T) {
+	out, err := renderCP(t, "--set-json", "controlPlane.console.service=null")
+	if err != nil {
+		t.Fatalf("nil console.service must render (reuse-values guard), got error: %v\n%s", err, out)
+	}
+	svc := consoleSvcBlock(t, out)
+	if !strings.Contains(svc, "type: ClusterIP") {
+		t.Errorf("nil console.service must default to ClusterIP; got:\n%s", svc)
+	}
+}
+
 // LoadBalancer + pinned annotation: both must reach the rendered Service so a
 // chart upgrade can no longer silently drop the LAN exposure (the ISI-8640 RC).
 func TestConsoleServiceLoadBalancerPinned(t *testing.T) {
