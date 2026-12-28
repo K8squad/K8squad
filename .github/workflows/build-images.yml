@@ -91,6 +91,7 @@ jobs:
       images: ${{ steps.union.outputs.images }}
       toolchains: ${{ steps.toolchains.outputs.tools }}
       shims: ${{ steps.shims.outputs.shims }}
+      actors: ${{ steps.actors.outputs.actors }}
     steps:
       # Needed to read images/toolchains/matrix.json and diff the push range for the
       # toolchain change gate. Shallow-skip: the diff needs the before/after commits.
@@ -297,6 +298,86 @@ jobs:
           print("shims=" + json.dumps(rows, separators=(",", ":")))
           PY
           echo "::notice::shim image matrix planned from component-matrix shims family"
+
+      # ISI-8654 / ADR-0037 actor image lane planning (follow-up to ISI-8650). One row per
+      # runtime from the component-matrix `actors` family — the VANILLA-substrate actor images
+      # (k8squad-actor-<runtime>) built from Dockerfile.actor with a RUNTIME build-arg selecting
+      # the CLI layer. Same ONE generic server main (./cmd/shim) as the shim family, so the
+      # change-gate is the IDENTICAL compile-time import closure (`go list -deps ./cmd/shim`),
+      # UNION'd with Dockerfile.actor* instead of Dockerfile.shim*. Kept a separate step from
+      # the shim gate above (not folded) so the actor lane reads as its own focused unit and the
+      # shim gate is untouched. Change-gated on plain main pushes like the shim/toolchain lanes
+      # so 3 multi-arch legs don't starve the 2-runner fleet (ISI-2602) on unrelated pushes.
+      # Published to the Harbor project k8squad/ (NOT ghcr.io) per the board's clean-slate
+      # provenance ruling (Henrik, ISI-8650 cd621cd5) — see the build-actor lane below.
+      - name: Plan the actor image matrix (ISI-8654)
+        id: actors
+        env:
+          ACTORS: ${{ needs.components.outputs.actors }}
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            # Derive the gate from the actor binary's ACTUAL import closure — same binary
+            # (./cmd/shim) and same ISI-4731 rationale as the shim gate above, so a stale
+            # actor image can never silently ship. UNION the inputs go list can't see:
+            # Dockerfile.actor; the ksquad-codex-exec wrapper (baked by Dockerfile.actor for
+            # the codex leg, not imported by cmd/shim); go.mod/go.sum; and the two workflow
+            # files that define this lane.
+            MODULE=$(go list -m)
+            mapfile -t DEP_PATHS < <(
+              go list -deps ./cmd/shim \
+                | grep "^${MODULE}/" \
+                | sed "s#^${MODULE}/##" \
+                | sort -u
+            )
+            if [ "${#DEP_PATHS[@]}" -eq 0 ]; then
+              # Fail closed, exactly like the shim gate: rebuild rather than ship stale.
+              echo "::warning::could not derive actor import closure from go list — forcing actor rebuild."
+              CHANGED="forced-rebuild"
+            else
+              CHANGED=$(git diff --name-only "$BEFORE" "${GITHUB_SHA}" -- \
+                "${DEP_PATHS[@]}" \
+                'Dockerfile.actor*' \
+                'cmd/ksquad-codex-exec/**' \
+                'go.mod' \
+                'go.sum' \
+                '.github/workflows/build-images.yml' \
+                '.github/workflows/component-matrix.yml')
+            fi
+            if [ -z "$CHANGED" ]; then
+              echo 'actors=[]' >> "$GITHUB_OUTPUT"
+              echo "::notice::no actor-relevant changes in this push — actor image lane skipped."
+              exit 0
+            fi
+            echo "::notice::actor-relevant changes detected:"; echo "$CHANGED"
+          fi
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          actors = json.loads(os.environ["ACTORS"])
+          rows = []
+          for a in actors:
+              rt = a["runtime"]
+              # Every declared actor runtime builds the single Dockerfile.actor with the
+              # RUNTIME build-arg selecting its cli-<runtime> stage. crewai (composed) is NOT
+              # in the component-matrix actors family yet (needs Dockerfile.actor-crewai) — so
+              # unlike the shim gate there is no per-runtime Dockerfile.actor-<rt> override to
+              # existence-check here; add one here in lockstep if that follow-up lands.
+              rows.append({
+                  "runtime": rt,
+                  "dockerfile": "Dockerfile.actor",
+                  # Image NAME only (no registry host): the build-actor lane prefixes the
+                  # Harbor host from vars.HARBOR_REGISTRY at build time so the host stays a
+                  # single deploy-time config, not baked into the matrix. k8squad/ project per
+                  # the board's clean-slate provenance ruling (NOT ghcr.io).
+                  "image": f"k8squad/k8squad-actor-{rt}",
+                  "buildargs": f"RUNTIME={rt}",
+              })
+          rows.sort(key=lambda r: r["runtime"])
+          print("actors=" + json.dumps(rows, separators=(",", ":")))
+          PY
+          echo "::notice::actor image matrix planned from component-matrix actors family"
 
       - name: Cleanup planning artifacts
         if: always()
@@ -756,6 +837,205 @@ jobs:
 
       - name: Attest build provenance (SLSA)
         if: github.event_name != 'pull_request'
+        # Keyless (OIDC) SLSA build-provenance attestation on the published digest.
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.imgref.outputs.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Cleanup build artifacts
+        if: always()
+        run: |
+          # Clean up Docker build cache and temporary files (non-fatal)
+          echo "Cleaning up build artifacts..."
+          docker system prune -af --volumes || echo "Docker prune failed, continuing..."
+          rm -rf /tmp/* /var/tmp/* || echo "Temp cleanup failed, continuing..."
+          # Force garbage collection (non-fatal)
+          echo 3 | sudo tee /proc/sys/vm/drop_caches || echo "Cache drop failed, continuing..."
+          echo "Cleanup completed"
+
+  # ISI-8654 / ADR-0037 actor image lane (follow-up to ISI-8650). Builds and publishes the
+  # per-runtime VANILLA-substrate actor images (k8squad-actor-<runtime>) from Dockerfile.actor,
+  # selecting the CLI layer with a RUNTIME build-arg. The matrix comes from the plan leg
+  # (component-matrix `actors` family, change-gated); it is empty on plain main pushes with no
+  # actor-relevant diff. STABLE CHECK-RUN NAME: `actor / <runtime>` (branch protection wires
+  # `actor / claude`, `actor / opencode`, `actor / codex` — kept in lockstep with the
+  # component-matrix.yml STABLE CHECK-RUN NAMES header).
+  #
+  # Registry: the Harbor project k8squad/ — NOT ghcr.io — per the board's clean-slate
+  # provenance ruling (Henrik, ISI-8650 confirmation cd621cd5, accepted), which deliberately
+  # breaks the ghcr.io kagent-era provenance chain. The Harbor HOST is deploy-time config read
+  # from `vars.HARBOR_REGISTRY`; the robot-account creds from `secrets.HARBOR_ROBOT_USER` /
+  # `secrets.HARBOR_ROBOT_TOKEN`. Until that infra is provisioned (ProxOps follow-up), the lane
+  # still runs: it BUILDS both arches (proving Dockerfile.actor compiles multi-arch) but SKIPS
+  # push/SBOM/scan/sign with a notice — the same ship-ahead-of-infra, skip-with-reason posture
+  # as the ISI-2644 skeleton guard, so main stays green and publishing begins automatically the
+  # moment HARBOR_REGISTRY is set. Supply-chain posture mirrors the shim lane: sign/attest/
+  # provenance on EVERY publish (the digest IS the actor release artifact).
+  build-actor:
+    name: actor / ${{ matrix.runtime }}
+    needs: [plan, cleanup]
+    if: ${{ needs.plan.outputs.actors != '[]' && needs.plan.outputs.actors != '' }}
+    runs-on: [self-hosted, linux, x64]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.actors) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Resolve Harbor config once (ISI-8654). `publish` is true only when the Harbor host is
+      # configured AND this is not a PR build — it gates the push + every supply-chain step.
+      # `tags` is a valid ref in BOTH states: the Harbor ref when publishing, else a bare local
+      # tag so the pushless multi-arch build (Dockerfile.actor compile proof) still validates.
+      - name: Resolve Harbor publish config
+        id: cfg
+        env:
+          HARBOR_REGISTRY: ${{ vars.HARBOR_REGISTRY }}
+          IMAGE: ${{ matrix.image }}
+          RUNTIME: ${{ matrix.runtime }}
+          IS_PR: ${{ github.event_name == 'pull_request' }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "$HARBOR_REGISTRY" ] && [ "$IS_PR" != "true" ]; then
+            NAME="${HARBOR_REGISTRY}/${IMAGE}"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+            echo "tags=${NAME}:sha-${SHA}" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "name=" >> "$GITHUB_OUTPUT"
+            # Bare local tag keeps the pushless build valid when Harbor is unconfigured.
+            echo "tags=k8squad-actor-${RUNTIME}:ci" >> "$GITHUB_OUTPUT"
+            if [ -z "$HARBOR_REGISTRY" ]; then
+              echo "::notice::vars.HARBOR_REGISTRY not set — building Dockerfile.actor (both arches) WITHOUT publishing. Set HARBOR_REGISTRY + HARBOR_ROBOT_USER/TOKEN to begin publishing to the Harbor k8squad/ project (ProxOps: ISI-8654 follow-up)."
+            fi
+          fi
+
+      - name: Log in to Harbor
+        if: steps.cfg.outputs.publish == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ vars.HARBOR_REGISTRY }}
+          username: ${{ secrets.HARBOR_ROBOT_USER }}
+          password: ${{ secrets.HARBOR_ROBOT_TOKEN }}
+
+      - name: Build and push actor image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          # Publish only when Harbor is configured (and not a PR). When unconfigured the build
+          # still runs both arches and is discarded — proving the actor image compiles.
+          push: ${{ steps.cfg.outputs.publish == 'true' }}
+          tags: ${{ steps.cfg.outputs.tags }}
+          build-args: ${{ matrix.buildargs }}
+          cache-from: type=gha,scope=actor-${{ matrix.runtime }}
+          cache-to: type=gha,mode=max,scope=actor-${{ matrix.runtime }}
+
+      - name: Resolve pushed image ref (by digest)
+        if: steps.cfg.outputs.publish == 'true'
+        id: imgref
+        env:
+          NAME: ${{ steps.cfg.outputs.name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          # Pin every downstream step (SBOM/scan/sign) to the immutable pushed digest — same
+          # reason as the shim/toolchain lanes. The real ActorTemplate (ISI-8650) references
+          # the actor image by THIS digest, never a floating tag.
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          echo "ref=${NAME}@${DIGEST}" >> "$GITHUB_OUTPUT"
+
+      - name: Shell smoke gate (/bin/sh + /bin/bash, ISI-4314)
+        # Same regression gate as the shim lane: the runtimes' bash tools exec /bin/sh by
+        # absolute path, so an actor image without a shell bricks command execution. The
+        # actor image folds the same shell userland; verify it in the published image.
+        if: steps.cfg.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          REF="${{ steps.imgref.outputs.ref }}"
+          OUT=$(docker run --rm --entrypoint /bin/sh "$REF" -c 'echo sh-ok; /bin/bash -c "echo bash-ok"')
+          echo "$OUT" | grep -Fq sh-ok
+          echo "$OUT" | grep -Fq bash-ok
+
+      - name: Actor entrypoint smoke (/usr/local/bin/actor, ISI-8654)
+        # The actor image runs the A2A server DIRECTLY as the substrate actor process (ADR-0037,
+        # no kagent harness). Fail the publish if the entrypoint is not the actor binary — guards
+        # against the image degenerating back toward the kagent-era shape.
+        if: steps.cfg.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          REF="${{ steps.imgref.outputs.ref }}"
+          EP=$(docker image inspect --format '{{join .Config.Entrypoint " "}}' "$REF")
+          echo "entrypoint=${EP}"
+          case "$EP" in
+            */usr/local/bin/actor*) ;;
+            *) echo "::error::actor image entrypoint must be /usr/local/bin/actor, got: ${EP}"; exit 1 ;;
+          esac
+
+      - name: Generate SBOM (Syft)
+        if: steps.cfg.outputs.publish == 'true'
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.imgref.outputs.ref }}
+          format: spdx-json
+          output-file: sbom-actor-${{ matrix.runtime }}.spdx.json
+
+      - name: Upload SBOM artifact
+        if: steps.cfg.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-actor-${{ matrix.runtime }}
+          path: sbom-actor-${{ matrix.runtime }}.spdx.json
+          if-no-files-found: ignore
+
+      - name: CVE scan (Trivy) — gate on CRITICAL/HIGH fixable
+        if: steps.cfg.outputs.publish == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0 — SHA-pinned setup-trivy; v0.28.0's tag ref is broken
+        with:
+          image-ref: ${{ steps.imgref.outputs.ref }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+          # Same single escape hatch as the other lanes: the curated, expiry-dated
+          # .trivyignore validated by security.yml's trivyignore expiry lint.
+          trivyignores: .trivyignore
+
+      - name: Grype cross-check
+        if: steps.cfg.outputs.publish == 'true'
+        # Actor images have no git release tags of their own, so the second-scanner
+        # cross-check runs on every publish (mirrors the shim/toolchain lanes).
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ steps.imgref.outputs.ref }}
+          severity-cutoff: high
+          only-fixed: true
+          fail-build: true
+          output-format: table
+
+      - name: cosign install
+        if: steps.cfg.outputs.publish == 'true'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign + attest SBOM
+        if: steps.cfg.outputs.publish == 'true'
+        env:
+          COSIGN_EXPERIMENTAL: '1'
+        run: |
+          IMG=${{ steps.imgref.outputs.ref }}
+          cosign sign --yes "$IMG"
+          cosign attest --yes --predicate sbom-actor-${{ matrix.runtime }}.spdx.json --type spdxjson "$IMG"
+
+      - name: Attest build provenance (SLSA)
+        if: steps.cfg.outputs.publish == 'true'
         # Keyless (OIDC) SLSA build-provenance attestation on the published digest.
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

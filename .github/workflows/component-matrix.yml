@@ -43,6 +43,11 @@ name: Component Matrix
 #   go / operator      go / apiserver     go / memory      go / buildreader
 #   shim / claude      shim / openclaw    shim / hermes    shim / opencode    shim / codex
 #   shim / crewai
+#   actor / claude     actor / opencode   actor / codex    (ISI-8654; ADR-0037 vanilla-
+#                      substrate actor images — the actors family above. Published to the
+#                      Harbor k8squad/ project, not ghcr.io. In lockstep with the shim names;
+#                      openclaw/hermes/crewai actor legs are deferred follow-ups, so their
+#                      actor checks are intentionally absent until those legs land.)
 #   helm / k8squad     node / console     db / migrations self-check
 # Consumers MUST keep their `name:` templates in sync with these so a required check never
 # silently renames itself out from under branch protection.
