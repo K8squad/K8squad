@@ -25,6 +25,7 @@
   "github.com/K8squad/K8squad/internal/decisionraise": 43.1,
 "github.com/K8squad/K8squad/internal/discussion": 48.8,
   "github.com/K8squad/K8squad/internal/discussionindex": 80.8,
+  "github.com/K8squad/K8squad/internal/execmemory": 78.0,
   "github.com/K8squad/K8squad/internal/handoffmirror": 56.1,
   "github.com/K8squad/K8squad/internal/idemkey": 100,
   "github.com/K8squad/K8squad/internal/index": 66.6,
