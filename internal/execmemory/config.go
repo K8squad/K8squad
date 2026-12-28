@@ -14,7 +14,7 @@ import "strings"
 // site.
 const (
 	EnvBaseURL   = "MEMKEYS_BASE_URL"         // e.g. http://memkeys.memkeys.svc:3000
-	EnvSecret    = "MEMKEYS_RUN_TOKEN_SECRET" // HS256 issuer secret (k8s secret memkeys-run-token)
+	EnvSecret    = "MEMKEYS_RUN_TOKEN_SECRET" // #nosec G101 -- this is the env var NAME the HS256 issuer secret rides under (k8s secret memkeys-run-token), not a credential value
 	EnvCompanyID = "MEMKEYS_COMPANY_ID"       // → JWT company_id → tenant floor
 	EnvSubject   = "MEMKEYS_SUBJECT"          // → JWT sub (workload id); defaults to defaultSubject
 	EnvProject   = "MEMKEYS_PROJECT"          // entity.project base; defaults to DefaultProject

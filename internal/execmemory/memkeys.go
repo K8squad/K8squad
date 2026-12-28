@@ -364,7 +364,7 @@ func (m *MemKeys) Trace(ctx context.Context, start NodeRef, spec TraceSpec) (Sub
 	}
 	edges := make([]Edge, 0, len(res.Edges))
 	for _, e := range res.Edges {
-		edges = append(edges, Edge{From: e.From, To: e.To, EdgeType: e.EdgeType})
+		edges = append(edges, Edge(e)) // identical fields; tags ignored in conversion
 	}
 	return Subgraph{Nodes: res.Nodes, Edges: edges}, nil
 }
