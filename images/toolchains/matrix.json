@@ -200,7 +200,7 @@
       "dockerfile": "Dockerfile.toolchain-grype",
       "context": ".",
       "buildArgs": {
-        "GRYPE_VERSION": "0.104.1"
+        "GRYPE_VERSION": "0.124.0"
       },
       "note": "ISI-5768 skill-catalog expansion (§3.6 Security, vuln-scan skill, trivy cross-check). grype (Anchore); static Go binary installed via official install.sh. Catalog tag 0.104 tracks the grype 0.104.x line (ISI-7282: 0.87.0 to 0.104.1, CVE-2025-65965 fix). Long-tail image — NOT in the default catalog."
     },
@@ -222,7 +222,7 @@
       "dockerfile": "Dockerfile.toolchain-ffmpeg",
       "context": ".",
       "buildArgs": {
-        "FFMPEG_IMAGE": "linuxserver/ffmpeg:7.1.1"
+        "FFMPEG_IMAGE": "linuxserver/ffmpeg:9.0.2-cli-ls87"
       },
       "note": "ISI-5768 skill-catalog expansion (§3.2 Design, video-gen skill). Rebases linuxserver/ffmpeg:7.1.1 (multi-arch, actively maintained, includes ffprobe + x264/x265/aac) for K8squad-owned SBOM+sign. Catalog tag 7 tracks the ffmpeg 7.x line. Long-tail — NOT in the default catalog."
     },

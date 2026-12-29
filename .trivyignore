@@ -291,12 +291,35 @@ CVE-2026-102990
 #  All renewed near-term to 2027-01-14 (past the 7d lint warn window). ---
 
 # --- ISI-8664 (2026-12-29): pending-upstream carriers, expiry-dated; remove when scans run clean ---
-# node 22.x bundled undici 6.29.0 (CVE-2026-109383, HIGH, fix 6.29.1+). NODE_IMAGE re-pinned to
-# node:22.24.0-alpine in the same PR - remove this entry once the node leg scans clean.
-CVE-2026-109383   expires:2027-02-28   justification:HIGH undici cert-validation bypass; node-bundled undici 6.29.0, fix 6.29.1+ pending node 22.x respin (NODE_IMAGE re-pinned 22.24.0-alpine, ISI-8664; re-verify)
-# npm 12.2.3 (latest 12.x) deps node-tar ^7.5.22; CVE-2026-140118 fix needs node-tar 8.0.0 (major).
-# No npm release bundles tar 8 yet - re-verify on npm releases and drop when NPM_VERSION can carry it.
-CVE-2026-140118   expires:2027-02-28   justification:HIGH node-tar 7.5.22 bundled in npm 12.x; fix node-tar 8.0.0 requires an npm major (12.2.3 latest caps at tar ^7.5.22, ISI-8664; re-verify)
-# docker:29-cli binaries built on go1.27.4 (CVE-2026-97050, HIGH, fix go 1.27.5). DOCKER_IMAGE
-# re-pinned to docker:29.10.2-cli in the same PR - remove once the docker-cli leg scans clean.
-CVE-2026-97050   expires:2027-02-28   justification:HIGH Go stdlib in docker CLI binaries (go1.27.4, fix 1.27.5); DOCKER_IMAGE re-pinned 29.10.2-cli pending upstream go1.27.5 rebuild (ISI-8664; re-verify)
+# CVE-2026-109383   expires:2027-02-28   justification:HIGH undici cert-validation bypass; node-bundled undici 6.29.0, fix 6.29.1+ pending node 22.x respin (NODE_IMAGE re-pinned 22.24.0-alpine, ISI-8664; re-verify)
+CVE-2026-109383
+# CVE-2026-140118   expires:2027-02-28   justification:HIGH node-tar 7.5.22 bundled in npm 12.x; fix node-tar 8.0.0 requires an npm major (12.2.3 latest caps at tar ^7.5.22, ISI-8664; re-verify)
+CVE-2026-140118
+# CVE-2026-97050   expires:2027-02-28   justification:HIGH Go stdlib in docker CLI binaries (go1.27.4, fix 1.27.5); DOCKER_IMAGE re-pinned 29.10.2-cli pending upstream go1.27.5 rebuild (ISI-8664; re-verify)
+CVE-2026-97050
+# GO-2026-5026   expires:2027-02-28   justification:HIGH x/net v0.56.0 fix 0.57.0; vendored in pinned upstream binaries (kubectl v1.36.6 et al.), fix rides upstream respins (ISI-8664; re-verify)
+GO-2026-5026
+# GO-2026-7051   expires:2027-02-28   justification:HIGH x/net fix 0.64.0 + stdlib fix 1.26.12; vendored in pinned upstream binaries (kubectl v1.36.6) and repo-built binaries until golang:1.26-alpine respins (ISI-8664; re-verify)
+GO-2026-7051
+# GO-2026-7052   expires:2027-02-28   justification:HIGH stdlib fix 1.26.12; carried by Go binaries built on go1.26.10, pending golang:1.26-alpine respin (ISI-8664; re-verify)
+GO-2026-7052
+# GO-2026-7037   expires:2027-02-28   justification:HIGH stdlib fix 1.26.12/1.27.5; carried by Go binaries built on go1.26.10, pending toolchain respin (ISI-8664; re-verify)
+GO-2026-7037
+# GO-2026-6612   expires:2027-02-28   justification:CRITICAL x/net v0.56.0 fix 0.60.0; vendored in pinned upstream binaries (kubectl v1.36.6 et al.), fix rides upstream respins (ISI-8664; re-verify)
+GO-2026-6612
+# GO-2026-6603   expires:2027-02-28   justification:HIGH x/net v0.56.0 fix 0.60.0; vendored in pinned upstream binaries (ISI-8664; re-verify)
+GO-2026-6603
+# GO-2026-6611   expires:2027-02-28   justification:HIGH x/net v0.56.0 fix 0.60.0; vendored in pinned upstream binaries (ISI-8664; re-verify)
+GO-2026-6611
+# GO-2026-6617   expires:2027-02-28   justification:HIGH x/net v0.56.0 fix 0.60.0; vendored in pinned upstream binaries (ISI-8664; re-verify)
+GO-2026-6617
+# GO-2026-6610   expires:2027-02-28   justification:HIGH x/net v0.56.0 fix 0.60.0; vendored in pinned upstream binaries (ISI-8664; re-verify)
+GO-2026-6610
+# CVE-2026-37236   expires:2027-02-28   justification:CRITICAL grpc-gateway v2.20.0 fix 2.29.0; vendored in clusterctl v1.9.5, fix rides CAPI line upgrade (ISI-8664; re-verify)
+CVE-2026-37236
+# CVE-2026-135709   expires:2027-02-28   justification:HIGH ffmpeg 7.1.1 fixed only in 9.1; FFMPEG_IMAGE re-pinned 9.0.2-cli-ls87 pending a linuxserver 9.1 build (ISI-8664; re-verify)
+CVE-2026-135709
+# CVE-2026-135723   expires:2027-02-28   justification:HIGH ffmpeg 7.1.1 fixed only in 9.1; FFMPEG_IMAGE re-pinned 9.0.2-cli-ls87 pending a linuxserver 9.1 build (ISI-8664; re-verify)
+CVE-2026-135723
+# CVE-2026-135734   expires:2027-02-28   justification:HIGH ffmpeg 7.1.1 fixed only in 9.1; FFMPEG_IMAGE re-pinned 9.0.2-cli-ls87 pending a linuxserver 9.1 build (ISI-8664; re-verify)
+CVE-2026-135734

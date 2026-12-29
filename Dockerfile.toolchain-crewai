@@ -27,6 +27,7 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 
 # Install the pinned crewai[a2a] extra into the system Python so the crew
 # A2A server imports resolve without activating a virtual environment.
-RUN uv pip install --system "crewai[a2a]==${CREWAI_VERSION}"
+RUN uv pip install --system "crewai[a2a]==${CREWAI_VERSION}" \
+ && uv pip install --no-cache --system "mcp>=1.30.0" "uv>=0.13.4"
 
 ENTRYPOINT ["python3"]

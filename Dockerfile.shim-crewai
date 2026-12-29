@@ -76,7 +76,7 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 # tripped the Trivy gate although uv-the-binary is pinned above (ISI-7469). Runtime
 # uv (USER 65532, HOME=/tmp) keeps its own cache, untouched by this build-time flag.
 RUN uv pip install --no-cache --system "crewai[a2a]==${CREWAI_VERSION}" \
- && uv pip install --no-cache --system "mcp>=1.30.0"
+ && uv pip install --no-cache --system "mcp>=1.30.0" "uv>=0.13.4"
 
 # The Go half: the shim binary (CGO_ENABLED=0, static — runs fine on the Debian base).
 COPY --from=build /out/shim /usr/local/bin/shim

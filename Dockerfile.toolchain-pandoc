@@ -17,12 +17,15 @@ FROM pandoc/core:3.6.3 AS pandoc-src
 FROM alpine:3.24 AS typst-fetch
 ARG TYPST_VERSION
 ARG TARGETARCH
+# typst release assets are named by the Rust target triple (x86_64 / aarch64),
+# NOT by Docker's TARGETARCH (amd64 / arm64) - the raw TARGETARCH URL 404s
+# (ISI-8665, fixed on main via #1174). Map it; fail loud on any arch we don't ship.
 RUN apk upgrade --no-cache \
  && apk add --no-cache curl \
  && case "${TARGETARCH}" in \
-      amd64) TYPST_ARCH="x86_64" ;; \
-      arm64) TYPST_ARCH="aarch64" ;; \
-      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+      amd64) TYPST_ARCH=x86_64 ;; \
+      arm64) TYPST_ARCH=aarch64 ;; \
+      *) echo "unsupported TARGETARCH for typst: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
  && curl -fsSL "https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/typst-${TYPST_ARCH}-unknown-linux-musl.tar.xz" \
       -o /tmp/typst.tar.xz \

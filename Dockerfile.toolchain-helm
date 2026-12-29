@@ -13,6 +13,6 @@ FROM alpine:3.24
 LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
       org.opencontainers.image.title="k8squad toolchain: helm"
 RUN apk upgrade --no-cache \
- && RUN apk add --no-cache ca-certificates
+ && apk add --no-cache ca-certificates
 COPY --from=fetch /usr/local/bin/helm /usr/local/bin/helm
 ENTRYPOINT ["/usr/local/bin/helm"]

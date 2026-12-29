@@ -12,7 +12,7 @@ LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
 # puppeteer env vars tell marp-cli to use the system-installed chromium rather than
 # downloading its own bundle — avoids the puppeteer 100MB+ download in the image.
 RUN apk upgrade --no-cache \
- && RUN apk add --no-cache chromium \
+ && apk add --no-cache chromium \
  && npm install -g --no-fund --no-audit "@marp-team/marp-cli@${MARP_VERSION}" \
  && npm cache clean --force
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
