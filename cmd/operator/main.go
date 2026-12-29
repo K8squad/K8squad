@@ -68,6 +68,7 @@ import (
 	agentmesh "github.com/K8sAgentMesh/K8sAgentMesh/mesh"
 	ksquadv1alpha1 "github.com/K8squad/K8squad/api/v1alpha1"
 	clienta2a "github.com/K8squad/K8squad/internal/a2a"
+	"github.com/K8squad/K8squad/internal/buildbrowser/exportjob"
 	"github.com/K8squad/K8squad/internal/cifailuredispatch"
 	"github.com/K8squad/K8squad/internal/discussion"
 	"github.com/K8squad/K8squad/internal/execmemdispatch"
@@ -75,10 +76,12 @@ import (
 	"github.com/K8squad/K8squad/internal/memory"
 	"github.com/K8squad/K8squad/internal/mentiondispatch"
 	"github.com/K8squad/K8squad/internal/reviewdispatch"
+	"github.com/K8squad/K8squad/internal/runsource"
 	wire "github.com/K8squad/K8squad/pkg/a2a"
 	cifailure "github.com/K8squad/K8squad/pkg/controller/cifailure"
 	"github.com/K8squad/K8squad/pkg/controller/contextsource"
 	credentialctrl "github.com/K8squad/K8squad/pkg/controller/credential"
+	finalizeexport "github.com/K8squad/K8squad/pkg/controller/finalizeexport"
 	goldenpath "github.com/K8squad/K8squad/pkg/controller/goldenpath"
 	issuetrigger "github.com/K8squad/K8squad/pkg/controller/issuetrigger"
 	mcpserverctrl "github.com/K8squad/K8squad/pkg/controller/mcpserver"
@@ -198,6 +201,24 @@ func stampSandboxProxyEnv(getenv func(string) string) (vars []corev1.EnvVar, pro
 		}
 	}
 	return vars, proxied
+}
+
+// finalizeExportConfigFromEnv projects the operator env onto the ISI-8621 finalize-export config,
+// mirroring the reader-pod flag idiom (internal/apiserver/config.go). The whole reconciler is inert
+// with Enabled false (the default): KSQUAD_FINALIZE_EXPORT_ENABLED must be an explicit truthy value to
+// opt in, and the S3-capable export image + Secret come from env so the control plane carries no S3
+// coordinates in code.
+func finalizeExportConfigFromEnv(getenv func(string) string) exportjob.Config {
+	cfg := exportjob.Config{
+		ExportImage:    strings.TrimSpace(getenv("KSQUAD_FINALIZE_EXPORT_IMAGE")),
+		RustfsEndpoint: strings.TrimSpace(getenv("KSQUAD_FINALIZE_EXPORT_RUSTFS_ENDPOINT")),
+		S3SecretName:   strings.TrimSpace(getenv("KSQUAD_FINALIZE_EXPORT_S3_SECRET")),
+		Namespace:      strings.TrimSpace(getenv("KSQUAD_FINALIZE_EXPORT_NAMESPACE")),
+	}
+	if v := strings.TrimSpace(getenv("KSQUAD_FINALIZE_EXPORT_ENABLED")); v != "" && v != "false" && v != "0" {
+		cfg.Enabled = true
+	}
+	return cfg
 }
 
 func envOTLPSignalExport(getenv func(string) string) *telemetry.SignalExport {
@@ -706,6 +727,36 @@ func main() {
 			}
 		} else {
 			ctrl.Log.Info("golden-path projection disabled: memory store unavailable (trusted golden_path tier stays empty)")
+		}
+
+		// ISI-8621 (ISI-8596 Option A): finalize-export writer-Job orchestration.
+		// On an agentsubstrate (vanilla substrate) Run reaching terminal success,
+		// the finalized workspace tree lives in the external ate-snapshots RustFS
+		// S3 bucket, not on the per-Project PVC. This reconciler reads a coord
+		// ate-snapshot pointer (runsource.PostgresAteSnapshotStore over the same
+		// coord pool) and, when present (the agentsubstrate case; absent ⇒ inhouse
+		// no-op), launches a short-lived writer Job from a config-supplied
+		// S3-capable export image with the Project PVC mounted RW. The
+		// control-plane binary stays S3-free: all object storage lives in the
+		// export image. FLAG-GATED (KSQUAD_FINALIZE_EXPORT_ENABLED, default false)
+		// so the lane ships dark until ops opt in.
+		finalizeExportCfg := finalizeExportConfigFromEnv(os.Getenv)
+		if finalizeExportCfg.Enabled {
+			ateSnapshotStore, aerr := runsource.NewPostgresAteSnapshotStore(db)
+			if aerr != nil {
+				ctrl.Log.Error(aerr, "unable to bind ate-snapshot store for finalize-export")
+				os.Exit(1)
+			}
+			if err := (&finalizeexport.Reconciler{
+				Client: mgr.GetClient(),
+				Store:  ateSnapshotStore,
+				Config: finalizeExportCfg,
+			}).SetupWithManager(mgr); err != nil {
+				ctrl.Log.Error(err, "unable to set up finalize-export reconciler")
+				os.Exit(1)
+			}
+		} else {
+			ctrl.Log.Info("finalize-export disabled: KSQUAD_FINALIZE_EXPORT_ENABLED not set (agentsubstrate runs serve snapshot-only until opt-in)")
 		}
 
 		// ISI-8195 (durable fix for ISI-8174 Option 1): the terminal-run TTL
