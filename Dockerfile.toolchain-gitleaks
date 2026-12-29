@@ -7,7 +7,7 @@
 # the GitHub release via a per-arch tarball. Already used in the main-repo CI pipeline
 # (L4 secret-scan gate — ISI-5768 note: Gitleaks L4 flags literal PEM in tests).
 # Multi-arch: linux/amd64 + linux/arm64 via TARGETARCH (buildx).
-FROM alpine:3.21 AS fetch
+FROM alpine:3.24 AS fetch
 ARG GITLEAKS_VERSION=8.30.1
 ARG TARGETARCH
 RUN apk add --no-cache curl \
@@ -22,7 +22,8 @@ RUN apk add --no-cache curl \
  && chmod 0755 /usr/local/bin/gitleaks \
  && rm /tmp/gitleaks.tar.gz
 
-FROM alpine:3.21
+FROM alpine:3.24
+RUN apk upgrade --no-cache
 LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
       org.opencontainers.image.title="k8squad toolchain: gitleaks"
 COPY --from=fetch /usr/local/bin/gitleaks /usr/local/bin/gitleaks

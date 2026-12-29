@@ -4,7 +4,7 @@
 # skill sandbox PATH; the image is also usable standalone (ENTRYPOINT = clusterctl).
 # clusterctl is the Cluster API lifecycle CLI (kubernetes-sigs/cluster-api) — a
 # single static Go binary. Multi-arch: linux/amd64 + linux/arm64 via TARGETARCH (buildx).
-FROM alpine:3.21 AS fetch
+FROM alpine:3.24 AS fetch
 ARG CLUSTERCTL_VERSION=v1.9.5
 ARG TARGETARCH
 RUN apk add --no-cache curl \
@@ -12,10 +12,10 @@ RUN apk add --no-cache curl \
       -o /usr/local/bin/clusterctl \
  && chmod 0755 /usr/local/bin/clusterctl
 
-FROM alpine:3.21
+FROM alpine:3.24
 LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
       org.opencontainers.image.title="k8squad toolchain: clusterctl"
 # CVE hygiene: pull current openssl fix (CVE-2026-84782, fixed libcrypto3 3.3.7-r2).
-RUN apk upgrade --no-cache libcrypto3 libssl3
+RUN apk upgrade --no-cache
 COPY --from=fetch /usr/local/bin/clusterctl /usr/local/bin/clusterctl
 ENTRYPOINT ["/usr/local/bin/clusterctl"]

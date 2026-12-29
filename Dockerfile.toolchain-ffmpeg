@@ -13,6 +13,7 @@ LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
 # gates the leg - upgrade apt at build time instead of waiting on the rolling base ref
 # (same pattern as Dockerfile.toolchain-python).
 RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
  && apt-get install -y --no-install-recommends --only-upgrade apt \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/*

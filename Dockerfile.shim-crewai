@@ -26,7 +26,7 @@
 
 # Pins mirror Dockerfile.toolchain-crewai (ISI-6569) exactly — ADR-017 reproducibility.
 ARG PYTHON_IMAGE=python:3.12-slim
-ARG UV_VERSION=0.5.31
+ARG UV_VERSION=0.13.17
 ARG CREWAI_VERSION=1.15.28
 
 # ---- Go build: the generic shim main (mirrors the build stage of Dockerfile.shim) ---------
@@ -75,7 +75,8 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 # carried a vulnerable uv wheel (uv 0.11.33, GHSA-hq85-5cpj-mr62 CRITICAL) that
 # tripped the Trivy gate although uv-the-binary is pinned above (ISI-7469). Runtime
 # uv (USER 65532, HOME=/tmp) keeps its own cache, untouched by this build-time flag.
-RUN uv pip install --no-cache --system "crewai[a2a]==${CREWAI_VERSION}"
+RUN uv pip install --no-cache --system "crewai[a2a]==${CREWAI_VERSION}" \
+ && uv pip install --no-cache --system "mcp>=1.30.0"
 
 # The Go half: the shim binary (CGO_ENABLED=0, static — runs fine on the Debian base).
 COPY --from=build /out/shim /usr/local/bin/shim

@@ -8,7 +8,7 @@
 # pinning crewai[a2a]==1.15.28 here satisfies ADR-017 reproducibility for
 # the host half (module wire contract: ISI-6547 docs/crewai-integration.md).
 ARG PYTHON_IMAGE=python:3.12-slim
-ARG UV_VERSION=0.5.31
+ARG UV_VERSION=0.13.17
 ARG CREWAI_VERSION=1.15.28
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv

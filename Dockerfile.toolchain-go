@@ -7,7 +7,8 @@ FROM ${GO_IMAGE} AS src
 FROM alpine:3.24
 LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
       org.opencontainers.image.title="k8squad toolchain: go"
-RUN apk add --no-cache git ca-certificates
+RUN apk upgrade --no-cache \
+ && RUN apk add --no-cache git ca-certificates
 COPY --from=src /usr/local/go /usr/local/go
 ENV PATH="/usr/local/go/bin:${PATH}"
 ENTRYPOINT ["/usr/local/go/bin/go"]

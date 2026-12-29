@@ -17,7 +17,7 @@ LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
 # a second upgrade pass forces the known-good floors after the full dep tree is resolved.
 # ISI-7282: krb5-libs floor >= 1.22.3-r0 (same 16-HIGH-CVE wave as
 # Dockerfile.toolchain-python).
-RUN apk upgrade --no-cache libcrypto3 libssl3 util-linux krb5-libs \
+RUN apk upgrade --no-cache\
  && apk add --no-cache openssh-client sshpass \
  && pip install --no-cache-dir --upgrade "pip" \
  && pip install --no-cache-dir "ansible-core==${ANSIBLE_CORE_VERSION}" \
@@ -25,7 +25,7 @@ RUN apk upgrade --no-cache libcrypto3 libssl3 util-linux krb5-libs \
       "setuptools>=78.1.1" \
       "urllib3>=2.8.0" \
       "msgpack>=1.2.1" \
- && find /usr/local/lib -name setuptools-70* -prune -exec rm -rf {} +
+ && find / -xdev -name "setuptools-70*" -prune -exec rm -rf {} +
 # ISI-7282: the 2026-11-10 scan flagged a stray python-pkg setuptools 70.3.0 (fix 78.1.1)
 # even though the floor above installs 84.2.1 - sweep leftover 70.x artifacts the base
 # image stashes outside pip view; the pip-visible copy is already 84.2.1.

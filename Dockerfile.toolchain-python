@@ -14,5 +14,5 @@ LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
 # ISI-7282: krb5-libs floor >= 1.22.3-r0 - the rolling alpine 3.24.x base ships 1.22.2-r1
 # which the 2026-11-10 advisory wave gates (16 HIGH CVEs incl. CVE-2026-107364, all
 # fixed in 1.22.3-r0).
-RUN apk upgrade --no-cache libcrypto3 libssl3 util-linux krb5-libs
+RUN apk upgrade --no-cache
 ENTRYPOINT ["/usr/local/bin/python3"]
