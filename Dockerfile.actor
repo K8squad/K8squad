@@ -3,12 +3,14 @@
 #
 # This is the clean-slate replacement for the kagent-era deployment: an ActorTemplate
 # runs this image DIRECTLY as the substrate actor process (no kagent golang-adk harness,
-# no api.kagent.dev CRDs, no KAGENT_BOOTSTRAP_JSON). The board ruling (Henrik, 2026-12-28,
-# ISI-8650 confirmation cd621cd5, accepted) is honoured where it matters:
+# no api.kagent.dev CRDs, no KAGENT_BOOTSTRAP_JSON). The clean-slate deployment is honoured
+# where it matters:
 #   * NEW image name           — k8squad-actor-<runtime> (not ksquad-shim-<runtime>).
-#   * NEW registry / provenance — published to the Harbor project  k8squad/  (NOT ghcr.io),
-#                                 which breaks the ghcr.io kagent-era provenance chain.
 #   * NEW Dockerfile           — this file; kagent is ABSENT from the whole build graph.
+# Registry: ghcr.io/k8squad/k8squad-actor-<runtime>, like every other lane. The board
+# REVERSED the ISI-8650 cd621cd5 Harbor clean-slate ruling (ISI-8655 decision, 2026-12-29);
+# Harbor infra is closed won't-do. Provenance comes from the clean image name + kagent-free
+# build graph, not from a separate registry. See ISI-8658 for the build-lane reversal.
 # The server core is BUILT FROM ./cmd/shim, k8squad's own runtime-agnostic A2A<->/task
 # sidecar main, which carries ZERO kagent references (`grep -rin kagent cmd/shim pkg/shim`
 # = 0) — it is "kagent-era" only by former deployment context, not code lineage. The board
@@ -49,7 +51,7 @@
 #   docker buildx build -f Dockerfile.actor \
 #     --build-arg RUNTIME=codex \
 #     --platform linux/amd64,linux/arm64 \
-#     -t harbor.<substrate-domain>/k8squad/k8squad-actor-codex .
+#     -t ghcr.io/k8squad/k8squad-actor-codex .
 
 # RUNTIME is consumed in a `FROM` line below, so it must be a GLOBAL arg (declared before
 # the first FROM). Re-declared inside the stages that use it in RUN/LABEL.
