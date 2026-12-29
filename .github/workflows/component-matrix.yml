@@ -15,6 +15,14 @@ name: Component Matrix
 #                                                scm-webhook, buildreader)
 #   shims      — per-runtime A2A shim images   (claude, openclaw, hermes, opencode, codex,
 #                                              crewai — composed image: Dockerfile.shim-crewai)
+#   actors     — per-runtime VANILLA-substrate actor images (ADR-0037, ISI-8650): the
+#                kagent-free k8squad-actor-<runtime> built from Dockerfile.actor. Declared
+#                for the runtimes with a real packaged CLI (claude, opencode, codex); the
+#                openclaw/hermes (unpackaged upstream) and crewai (composed, needs a future
+#                Dockerfile.actor-crewai) actor legs are deferred follow-ups. Published to
+#                the Harbor project k8squad/ — NOT ghcr.io — to break kagent-era provenance.
+#                NOTE: the build-images.yml consumption + branch-protection check names for
+#                this family land in the follow-up wiring issue; this is the canonical LIST.
 #   helm       — Helm charts                    (k8squad)
 #   node       — Node/TypeScript surfaces       (console)
 #   toolchains — catalog toolchain images       (Dockerfile.toolchain-<tool>, ISI-3413)
@@ -35,6 +43,11 @@ name: Component Matrix
 #   go / operator      go / apiserver     go / memory      go / buildreader
 #   shim / claude      shim / openclaw    shim / hermes    shim / opencode    shim / codex
 #   shim / crewai
+#   actor / claude     actor / opencode   actor / codex    (ISI-8654; ADR-0037 vanilla-
+#                      substrate actor images — the actors family above. Published to the
+#                      Harbor k8squad/ project, not ghcr.io. In lockstep with the shim names;
+#                      openclaw/hermes/crewai actor legs are deferred follow-ups, so their
+#                      actor checks are intentionally absent until those legs land.)
 #   helm / k8squad     node / console     db / migrations self-check
 # Consumers MUST keep their `name:` templates in sync with these so a required check never
 # silently renames itself out from under branch protection.
@@ -48,6 +61,9 @@ on:
       shims:
         description: "JSON array of per-runtime shim images: {runtime, path}."
         value: ${{ jobs.emit.outputs.shims }}
+      actors:
+        description: "JSON array of per-runtime vanilla-substrate actor images (ADR-0037): {runtime, path}."
+        value: ${{ jobs.emit.outputs.actors }}
       helm:
         description: "JSON array of Helm charts: {chart, path}."
         value: ${{ jobs.emit.outputs.helm }}
@@ -72,6 +88,7 @@ jobs:
     outputs:
       go: ${{ steps.set.outputs.go }}
       shims: ${{ steps.set.outputs.shims }}
+      actors: ${{ steps.set.outputs.actors }}
       helm: ${{ steps.set.outputs.helm }}
       node: ${{ steps.set.outputs.node }}
       toolchains: ${{ steps.set.outputs.toolchains }}
@@ -93,6 +110,12 @@ jobs:
             # standing child) — the build-images.yml shim plan picks Dockerfile.shim-<rt>
             # per row when that file exists, else the single Dockerfile.shim.
             echo 'shims=[{"runtime":"claude","path":"cmd/shim"},{"runtime":"openclaw","path":"cmd/shim"},{"runtime":"hermes","path":"cmd/shim"},{"runtime":"opencode","path":"cmd/shim"},{"runtime":"codex","path":"cmd/shim"},{"runtime":"crewai","path":"cmd/shim"}]'
+            # ADR-0037 / ISI-8650: the vanilla-substrate actor images. Same ONE generic
+            # server main (cmd/shim) as the shim family — the runtime is selected at IMAGE
+            # build via the RUNTIME build-arg (Dockerfile.actor cli-<runtime> stage). Declared
+            # for the runtimes with a real packaged CLI; openclaw/hermes (unpackaged upstream)
+            # and crewai (needs a composed Dockerfile.actor-crewai) actor legs are deferred.
+            echo 'actors=[{"runtime":"claude","path":"cmd/shim"},{"runtime":"opencode","path":"cmd/shim"},{"runtime":"codex","path":"cmd/shim"}]'
             echo 'helm=[{"chart":"k8squad","path":"config/helm"}]'
             echo 'node=[{"component":"console","path":"console"}]'
             # Toolchain image family (ISI-3413). `version` is the CATALOG TAG referenced by
@@ -107,6 +130,7 @@ jobs:
         run: |
           echo "go=${{ steps.set.outputs.go }}"
           echo "shims=${{ steps.set.outputs.shims }}"
+          echo "actors=${{ steps.set.outputs.actors }}"
           echo "helm=${{ steps.set.outputs.helm }}"
           echo "node=${{ steps.set.outputs.node }}"
           echo "toolchains=${{ steps.set.outputs.toolchains }}"

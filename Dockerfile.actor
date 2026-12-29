@@ -1,0 +1,268 @@
+# syntax=docker/dockerfile:1.9
+# k8squad-actor-<runtime> — the VANILLA Agent Substrate actor image (ADR-0037, ISI-8650).
+#
+# This is the clean-slate replacement for the kagent-era deployment: an ActorTemplate
+# runs this image DIRECTLY as the substrate actor process (no kagent golang-adk harness,
+# no api.kagent.dev CRDs, no KAGENT_BOOTSTRAP_JSON). The board ruling (Henrik, 2026-12-28,
+# ISI-8650 confirmation cd621cd5, accepted) is honoured where it matters:
+#   * NEW image name           — k8squad-actor-<runtime> (not ksquad-shim-<runtime>).
+#   * NEW registry / provenance — published to the Harbor project  k8squad/  (NOT ghcr.io),
+#                                 which breaks the ghcr.io kagent-era provenance chain.
+#   * NEW Dockerfile           — this file; kagent is ABSENT from the whole build graph.
+# The server core is BUILT FROM ./cmd/shim, k8squad's own runtime-agnostic A2A<->/task
+# sidecar main, which carries ZERO kagent references (`grep -rin kagent cmd/shim pkg/shim`
+# = 0) — it is "kagent-era" only by former deployment context, not code lineage. The board
+# ruling permits the shim code to inform the implementation; reusing the already-kagent-free
+# Go packages as the actor server avoids re-introducing a fresh bug surface for no gain.
+# The binary is installed as /usr/local/bin/actor and is the image ENTRYPOINT.
+#
+# The actor serves the frozen A2A contract the substrate routes to via atenet/Envoy:
+#   POST /task      — the routed task entrypoint (cmd/shim/gateway.go, supervisor.go).
+#   GET  /ready     — readiness; wire this as the ActorTemplate wakeupProbe target.
+#   GET  /health    — liveness.
+#   GET  /metrics   — Prometheus metrics (supervisor.go).
+#
+# The image folds the same four PATH layers the runtimes need onto distroless/static
+# (unchanged from the shim image — these stages are runtime CLI packaging, kagent-free):
+#   1. /usr/local/bin/actor  — the A2A server main (cmd/shim), runtime-agnostic.
+#   2. the runtime's native CLI — staged per-RUNTIME by the cli-<runtime> stages below.
+#   3. any runtime-specific entrypoint wrapper (e.g. ksquad-codex-exec for codex).
+#   4. a minimal shell userland under /bin (busybox applets + real bash, ISI-4314) —
+#      the runtime CLIs' bash tools exec /bin/sh by ABSOLUTE path, and the
+#      distroless/static base ships none.
+#   5. ripgrep (ISI-5028) — opencode's glob/grep prefer a PATH `rg` and otherwise
+#      download it from github.com at first use, a network stall inside the
+#      egress-restricted sandbox; baked so the tool is always local.
+#
+# RUNTIME selects which CLI layer is baked in (`FROM cli-${RUNTIME}`). Real CLI packaging:
+#   codex    — static-musl codex@rust-v0.152.0 + ksquad-codex-exec wrapper (ISI-3653)
+#   opencode — sst/opencode@v1.18.27 musl tarball, musl/libstdc++ libs staged (ISI-3667)
+#   claude   — Claude Code@2.1.236 native binary, sha256-verified (ISI-3667)
+#   crewai   — NOT a cli-<runtime> stage here: the standing child is python +
+#              crewai[a2a] (manylinux wheels — no alpine/distroless base possible), so
+#              crewai ships as its own composed image, Dockerfile.actor-crewai (follow-up),
+#              mirroring the Dockerfile.shim-crewai split.
+# openclaw/hermes are intentionally UNPACKAGED (disposition at their stages, ISI-3667).
+# This matches the actor matrix in .github/workflows/component-matrix.yml. An unknown
+# RUNTIME fails closed at `FROM cli-${RUNTIME}` (no matching stage).
+#
+#   docker buildx build -f Dockerfile.actor \
+#     --build-arg RUNTIME=codex \
+#     --platform linux/amd64,linux/arm64 \
+#     -t harbor.<substrate-domain>/k8squad/k8squad-actor-codex .
+
+# RUNTIME is consumed in a `FROM` line below, so it must be a GLOBAL arg (declared before
+# the first FROM). Re-declared inside the stages that use it in RUN/LABEL.
+ARG RUNTIME=reference
+
+# ---- Go build: the actor A2A server + (always) the codex wrapper -------------------------
+# The actor server IS cmd/shim built under a clean-slate entrypoint name; the wrapper is
+# tiny and stdlib-only, built unconditionally and only reaching the final image when
+# RUNTIME=codex selects the cli-codex stage below.
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+# The directory replace target must be readable by go mod download (P3.2 re-land, ISI-6035):
+COPY third_party/k8sagentmesh/go.mod ./third_party/k8sagentmesh/
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" -o /out/actor ./cmd/shim
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" -o /out/ksquad-codex-exec ./cmd/ksquad-codex-exec
+
+# ---- CLI-install stages: one per runtime; the final image selects cli-${RUNTIME} ---------
+# Each stage populates /cli-out with the binaries to overlay onto the final image's $PATH,
+# and /cli-lib with any runtime libs the CLI needs on the distroless/static base (musl
+# loader + libc for the dynamic-musl bun CLIs; empty for static/no-op stages). The no-op
+# base emits empty dirs so the selector always resolves and the COPYs into the final image
+# are harmless no-ops for runtimes with no packaged CLI.
+FROM alpine:3.21 AS cli-noop
+RUN mkdir -p /cli-out /cli-lib
+FROM cli-noop AS cli-reference
+
+# openclaw + hermes — DISPOSITION (ISI-3667 AC4): intentionally NOT packaged. Neither CLI
+# has an upstream release artifact to pin; the stages stay empty BY DECISION so the actor
+# fails closed at exec (binary not found) rather than masquerading as a working runtime.
+FROM cli-noop AS cli-openclaw
+FROM cli-noop AS cli-hermes
+
+# opencode (ISI-3667): stage the pinned sst/opencode release the adapter targets
+# (opencode.CLIVersion(), ADR-017). Upstream ships bun-compiled per-arch tarballs; the
+# *-musl variants are DYNAMICALLY linked against musl + libstdc++ + libgcc (unlike the
+# fully-static codex binary), so the stage also exports alpine's musl loader + those libs
+# via /cli-lib for the distroless/static final image. `opencode --version` prints the bare
+# semver; assert it at build time (mirrors the codex AC1 check).
+FROM alpine:3.21 AS cli-opencode
+ARG TARGETARCH
+ARG OPENCODE_VERSION=v1.18.27
+ARG OPENCODE_SEMVER=1.18.27
+RUN apk add --no-cache curl ca-certificates libgcc libstdc++
+RUN set -eux; \
+    case "$TARGETARCH" in \
+      amd64) ocarch=x64 ;; \
+      arm64) ocarch=arm64 ;; \
+      *) echo "unsupported TARGETARCH=$TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /cli-out /cli-lib/lib /cli-lib/usr/lib; \
+    curl -fsSL "https://github.com/sst/opencode/releases/download/${OPENCODE_VERSION}/opencode-linux-${ocarch}-musl.tar.gz" \
+      -o /tmp/opencode.tar.gz; \
+    tar -xzf /tmp/opencode.tar.gz -C /tmp; \
+    install -m0755 /tmp/opencode /cli-out/opencode; \
+    rm -f /tmp/opencode.tar.gz /tmp/opencode; \
+    /cli-out/opencode --version | grep -Fq "${OPENCODE_SEMVER}"; \
+    cp -a /lib/ld-musl-*.so.1 /lib/libc.musl-*.so.1 /cli-lib/lib/; \
+    for f in /lib/libgcc_s.so.1 /usr/lib/libgcc_s.so.1; do \
+      [ ! -f "$f" ] || cp -aL "$f" /cli-lib/usr/lib/; \
+    done; \
+    cp -aL /usr/lib/libstdc++.so.6 /cli-lib/usr/lib/; \
+    test -f /cli-lib/usr/lib/libgcc_s.so.1; \
+    test -f /cli-lib/usr/lib/libstdc++.so.6
+
+# claude-code (ISI-3667): Anthropic ships the Claude Code CLI as bun-compiled native
+# binaries, with a per-release manifest.json carrying sha256 checksums. Pinned,
+# sha256-verified against the pinned manifest values, and version-asserted at build time.
+# The binary is dynamic-musl (NEEDED: libc.musl only), so only the musl loader pair is
+# staged via /cli-lib. `claude --version` prints "<semver> (Claude Code)".
+FROM alpine:3.21 AS cli-claude
+ARG TARGETARCH
+ARG CLAUDE_VERSION=2.1.236
+# sha256 of the pinned release's linux-{x64,arm64}-musl binaries, from
+# .../claude-code-releases/${CLAUDE_VERSION}/manifest.json
+ARG CLAUDE_SHA256_X64=979acf4877fa3dca24d6d15043022b5005cc8502fdb4c68992dd91651af31731
+ARG CLAUDE_SHA256_ARM64=56fe9241267b0187538a9cf7dafa0df12d94fd27789fa7207a59c2a0b4121b8f
+RUN apk add --no-cache curl ca-certificates
+RUN set -eux; \
+    case "$TARGETARCH" in \
+      amd64) ccplat=linux-x64-musl;   sha="$CLAUDE_SHA256_X64" ;; \
+      arm64) ccplat=linux-arm64-musl; sha="$CLAUDE_SHA256_ARM64" ;; \
+      *) echo "unsupported TARGETARCH=$TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /cli-out /cli-lib/lib; \
+    base="https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases"; \
+    curl -fsSL "$base/${CLAUDE_VERSION}/${ccplat}/claude" -o /tmp/claude; \
+    echo "$sha  /tmp/claude" | sha256sum -c -; \
+    install -m0755 /tmp/claude /cli-out/claude; \
+    rm -f /tmp/claude; \
+    /cli-out/claude --version | grep -Fq "${CLAUDE_VERSION}"; \
+    cp -a /lib/ld-musl-*.so.1 /lib/libc.musl-*.so.1 /cli-lib/lib/
+
+# codex (ISI-3653 / seam O): stage the pinned static-musl codex CLI + the ksquad-codex-exec
+# wrapper. `codex --version` prints `codex-cli ${CODEX_SEMVER}` while the pinned RELEASE TAG
+# is ${CODEX_VERSION} (rust-v…) — the latter equals codex.CLIVersion() (ADR-017 immutable
+# pin). We assert the numeric version at build time (AC1).
+FROM alpine:3.21 AS cli-codex
+ARG TARGETARCH
+ARG CODEX_VERSION=rust-v0.152.0
+ARG CODEX_SEMVER=0.152.0
+RUN apk add --no-cache curl ca-certificates
+RUN set -eux; \
+    case "$TARGETARCH" in \
+      amd64) triple=x86_64-unknown-linux-musl ;; \
+      arm64) triple=aarch64-unknown-linux-musl ;; \
+      *) echo "unsupported TARGETARCH=$TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /cli-out /cli-lib; \
+    curl -fsSL "https://github.com/openai/codex/releases/download/${CODEX_VERSION}/codex-${triple}.tar.gz" \
+      -o /tmp/codex.tar.gz; \
+    tar -xzf /tmp/codex.tar.gz -C /tmp; \
+    install -m0755 "/tmp/codex-${triple}" /cli-out/codex; \
+    rm -f /tmp/codex.tar.gz; \
+    /cli-out/codex --version | grep -Fq "${CODEX_SEMVER}"
+COPY --from=build /out/ksquad-codex-exec /cli-out/ksquad-codex-exec
+
+# Select the CLI layer for the requested runtime (fails closed on an unknown RUNTIME).
+FROM cli-${RUNTIME} AS cli
+
+# ---- Shell userland (ISI-4314) --------------------------------------------------------------
+# The agent runtimes' bash/shell tools exec /bin/sh by ABSOLUTE path, and operators need
+# `kubectl exec <sandbox> -- sh`. gcr.io/distroless/static-debian12 ships NO shell, so a
+# shell is the runtime's FOUNDATIONAL tool surface — baked in for every pool key.
+#
+# Layout (classic busybox posture): /bin/busybox (static) + one RELATIVE applet symlink per
+# applet, plus real bash. Lib staging MUST dedup + dereference: musl ldd lists the loader
+# path TWICE and busybox cp (1.37) exits 123 on a duplicated source, so libs are copied one
+# per cp call after `sort -u`; `cp -aL` dereferences soname symlinks so none dangle in the
+# distroless final image.
+FROM alpine:3.21 AS shell
+RUN apk add --no-cache bash busybox-static
+RUN set -eux; \
+    mkdir -p /shell-bin /shell-lib/lib; \
+    cp -a /bin/busybox.static /shell-bin/busybox; \
+    for applet in $(/shell-bin/busybox --list); do \
+      [ "$applet" = busybox ] || ln -s busybox "/shell-bin/$applet"; \
+    done; \
+    cp -a /bin/bash /shell-bin/bash; \
+    /shell-bin/bash --version | grep -Fq 'GNU bash'; \
+    /shell-bin/sh -c 'echo sh-ok' | grep -Fq sh-ok; \
+    ldd /bin/bash | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^\//) print $i}' | sort -u \
+      | while read -r lib; do cp -aL "$lib" "/shell-lib/lib/$(basename "$lib")"; done; \
+    test -f /shell-lib/lib/ld-musl-*.so.1
+
+# ---- ripgrep (ISI-5028 / ISI-5030) --------------------------------------------------------
+# opencode's glob/grep tools resolve ripgrep via `which("rg")` and otherwise download it
+# from github.com at first use — a network stall inside the egress-restricted sandbox. Bake
+# a pinned rg onto $PATH. amd64 keeps the exact static musl prebuilt opencode would fetch;
+# BurntSushi publishes NO aarch64-musl tarball, so arm64 uses alpine's own musl ripgrep and
+# stages its ldd deps under /rg-lib. Version drift on arm64 is accepted (any PATH rg
+# suppresses the runtime download, and opencode's own arm64 fetch would 404 anyway).
+FROM alpine:3.21 AS ripgrep
+ARG TARGETARCH
+ARG RIPGREP_VERSION=15.1.0
+RUN apk add --no-cache curl ca-certificates
+RUN set -eux; \
+    mkdir -p /rg-out /rg-lib/lib; \
+    case "$TARGETARCH" in \
+      amd64) \
+        curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/ripgrep-${RIPGREP_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+          -o /tmp/rg.tar.gz; \
+        tar -xzf /tmp/rg.tar.gz -C /tmp; \
+        install -m0755 "/tmp/ripgrep-${RIPGREP_VERSION}-x86_64-unknown-linux-musl/rg" /rg-out/rg; \
+        rm -rf /tmp/rg.tar.gz "/tmp/ripgrep-${RIPGREP_VERSION}-x86_64-unknown-linux-musl"; \
+        /rg-out/rg --version | grep -Fq "${RIPGREP_VERSION}" \
+        ;; \
+      arm64) \
+        apk add --no-cache ripgrep; \
+        cp -a /usr/bin/rg /rg-out/rg; \
+        ldd /usr/bin/rg | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^\//) print $i}' | sort -u \
+          | while read -r lib; do cp -aL "$lib" "/rg-lib/lib/$(basename "$lib")"; done; \
+        test -f /rg-lib/lib/ld-musl-*.so.1; \
+        /rg-out/rg --version | grep -Fq 'ripgrep 14.' \
+        ;; \
+      *) echo "unsupported TARGETARCH=$TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    test -x /rg-out/rg
+
+# ---- Final image -------------------------------------------------------------------------
+FROM gcr.io/distroless/static-debian12:nonroot
+ARG RUNTIME=reference
+LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
+      org.opencontainers.image.title="k8squad-actor-${RUNTIME}" \
+      org.opencontainers.image.description="K8squad vanilla Agent Substrate actor (runtime=${RUNTIME}); ADR-0037, no kagent" \
+      org.opencontainers.image.licenses="Apache-2.0"
+WORKDIR /
+# actor first — this creates /usr/local/bin before the (possibly empty) CLI overlay.
+COPY --from=build /out/actor /usr/local/bin/actor
+COPY --from=cli /cli-out/ /usr/local/bin/
+# ripgrep baked onto $PATH (ISI-5028). /rg-lib carries arm64's musl loader pair (empty on amd64).
+COPY --from=ripgrep /rg-out/ /usr/local/bin/
+COPY --from=ripgrep /rg-lib/ /
+# Shell userland (ISI-4314): busybox applets + bash land on /bin.
+COPY --from=shell /shell-bin/ /bin/
+# Runtime libs for dynamic-musl CLIs (opencode, claude): the musl loader pair and, for
+# opencode, libstdc++/libgcc. Empty for codex (fully static) and unpackaged runtimes.
+COPY --from=cli /cli-lib/ /
+COPY --from=shell /shell-lib/ /
+# The image self-describes its flavor: the in-pod supervisor defers engine construction
+# until the first /task and reads the runtime type from this env.
+ENV KSQUAD_RUNTIME_TYPE=${RUNTIME}
+# SHELL names the interactive default for CLIs that consult it (ISI-4314): real bash.
+ENV SHELL=/bin/bash
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/actor"]
