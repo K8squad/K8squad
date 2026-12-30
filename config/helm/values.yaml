@@ -163,6 +163,27 @@ controlPlane:
       retrySeconds: 5
     resources: {}
     extraEnv: []
+    # Finalize-export enablement (ISI-8671, the ISI-8621 follow-on): the operator's
+    # snapshot->PVC writer-Job orchestrator for agentsubstrate Runs. Dark by default
+    # — enabled=false renders NO env at all and the reconciler stays inert; inhouse
+    # Runs are unaffected either way (the backend gate is the presence of an
+    # ate-snapshot coord row, which inhouse runs never write).
+    #   exportImage: "" -> the chart-resolved ghcr.io/k8squad/ksquad-snapshot-export
+    #     image (same registry/tag rules as every component; tagOverrides key
+    #     "snapshot-export" applies).
+    #   rustfsEndpoint: the ate-snapshots S3 endpoint (e.g.
+    #     http://rustfs.ate-system.svc:9000 — the ISI-8672 ProxOps cross-cluster route).
+    #   s3SecretName: the Secret holding the read-only S3 credentials the writer Job
+    #     projects via envFrom (kagent-rustfs-credentials per the ISI-8668 contract).
+    #   namespace: default writer-Job namespace when a Run does not pin one; "" ->
+    #     the operator's compile-time default. The PVC mounts are namespace-scoped,
+    #     so in practice the Team sandbox namespace wins.
+    finalizeExport:
+      enabled: false
+      exportImage: ""
+      rustfsEndpoint: ""
+      s3SecretName: ""
+      namespace: ""
 
   apiserver:
     replicas: 1
