@@ -12,7 +12,7 @@
 ARG PYTHON_IMAGE=python:3.12-alpine
 ARG TYPST_VERSION=0.13.1
 
-FROM pandoc/core:3.6.3 AS pandoc-src
+FROM pandoc/core:3.14.0 AS pandoc-src
 
 FROM alpine:3.24 AS typst-fetch
 ARG TYPST_VERSION

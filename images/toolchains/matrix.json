@@ -212,7 +212,7 @@
       "buildArgs": {
         "PYTHON_IMAGE": "python:3.12-alpine",
         "CHECKOV_VERSION": "3.4.3",
-        "KUBE_BENCH_VERSION": "0.9.4"
+        "KUBE_BENCH_VERSION": "0.17.0"
       },
       "note": "ISI-5768 skill-catalog expansion (§3.6 Security, iac-scan skill). Provides checkov (pip on python:3.12-alpine) + kube-bench (static binary from aquasecurity/kube-bench) on one image — they pair for terraform/k8s misconfig scanning. Catalog tag 3 tracks the checkov 3.x line. ISI-7284: 3.2.319 pinned rustworkx<0.14 and 0.13.2 ships no musllinux aarch64 cp312 wheel (arm64 leg: sdist, Rust compiler missing); bumped to 3.4.3 and pinned rustworkx 0.17.1 (cp39-abi3 musllinux_1_2 wheels, both arches). Long-tail — NOT in the default catalog."
     },
@@ -233,7 +233,7 @@
       "context": ".",
       "buildArgs": {
         "NODE_IMAGE": "node:22.24.0-alpine",
-        "MARP_VERSION": "4.1.1"
+        "MARP_VERSION": "4.5.1"
       },
       "note": "ISI-5768 skill-catalog expansion (§3.2 Design, slides-deck skill). marp-cli (@marp-team/marp-cli) on node:22-alpine; uses system chromium (apk) for PDF/PPTX export — skips puppeteer's own 100MB+ chromium download. Catalog tag 4 tracks the marp-cli 4.x line. Long-tail — NOT in the default catalog."
     },

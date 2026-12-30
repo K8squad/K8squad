@@ -393,3 +393,41 @@ ignore:
 # returns index sha256:14d42e25...c32d0a + amd64 sha256:6c75c6e4...c60dc0 — byte-identical to 2026-11-10/11-25,
 # so libssl3 3.0.18-1~deb12u2 / node v24.14.0 / libc6 2.36-9+deb12u13 are unchanged and the distroless rebuild
 # still has not shipped. All 32 entries renewed from the prior 2026-12-19 date to 2027-01-21.
+  # --- ISI-8664 iteration 4 (2026-12-30): toolchain static-binary wave, UNSCOPED fleet entries; expiry-dated, remove when clean ---
+  # GO-2026-7051   expires:2027-02-28   justification:x/net + stdlib wave in pinned static binaries (kubectl/gh/helm/yq/trivy/grype/docker-cli/dtctl); Trivy mirror in .trivyignore; fix rides upstream respins (ISI-8664; re-verify)
+  - vulnerability: GO-2026-7051
+  # GO-2026-7052   expires:2027-02-28   justification:stdlib fix 1.26.12 pending toolchain respin; fleet static binaries; Trivy mirror (ISI-8664; re-verify)
+  - vulnerability: GO-2026-7052
+  # GO-2026-7037   expires:2027-02-28   justification:stdlib fix 1.26.12/1.27.5 pending toolchain respin; fleet static binaries; Trype mirror (ISI-8664; re-verify)
+  - vulnerability: GO-2026-7037
+  # GO-2026-5026   expires:2027-02-28   justification:x/net 0.57.0 fix in kubectl v1.36.6 (0.56.0); fix rides kubernetes respin; Trivy mirror (ISI-8664; re-verify)
+  - vulnerability: GO-2026-5026
+  # GO-2026-6603   expires:2027-02-28   justification:x/net 0.60.0 fix wave in kubectl v1.36.6; UNSCOPED fleet entry (the scoped entries above pin clusterctl v0.33.0 only); Trivy mirror (ISI-8664; re-verify)
+  - vulnerability: GO-2026-6603
+  # GO-2026-6610   expires:2027-02-28   justification:x/net 0.60.0 fix wave in kubectl v1.36.6; UNSCOPED fleet entry; Trivy mirror (ISI-8664; re-verify)
+  - vulnerability: GO-2026-6610
+  # GO-2026-6611   expires:2027-02-28   justification:x/net 0.60.0 fix wave in kubectl v1.36.6; UNSCOPED fleet entry; Trivy mirror (ISI-8664; re-verify)
+  - vulnerability: GO-2026-6611
+  # GO-2026-6612   expires:2027-02-28   justification:x/net 0.60.0 fix wave in kubectl v1.36.6 (CRITICAL); UNSCOPED fleet entry; Trivy mirror (ISI-8664; re-verify)
+  - vulnerability: GO-2026-6612
+  # GO-2026-6617   expires:2027-02-28   justification:x/net 0.60.0 fix wave in kubectl v1.36.6; UNSCOPED fleet entry; Trivy mirror (ISI-8664; re-verify)
+  - vulnerability: GO-2026-6617
+  # GHSA-hfg8-hc9c-6c3h   expires:2027-02-28   justification:moby/go-archive v0.2.0 (fix 0.3.0) in docker:29.10.2-cli binaries; fix rides docker CLI rebuild (ISI-8664; re-verify)
+  - vulnerability: GHSA-hfg8-hc9c-6c3h
+  # GHSA-6gx8-r37x-4vw8   expires:2027-02-28   justification:grpc-gateway v2.20.0 (fix 2.29.0; CVE-2026-37236 mirror in .trivyignore) in clusterctl v1.9.5 / terraform 1.9.8; fix rides upstream (ISI-8664; re-verify)
+  - vulnerability: GHSA-6gx8-r37x-4vw8
+  # CVE-2026-116591   expires:2027-02-28   justification:klauspost/compress in dtctl v0.45.0 / gitleaks 8.30.1 / terraform 1.9.8 static binaries; Trivy mirror (ISI-8664; re-verify)
+  - vulnerability: CVE-2026-116591
+  # CVE-2026-63209   expires:2027-02-28   justification:klauspost/compress in gitleaks 8.30.1 / terraform 1.9.8; Trivy mirror (ISI-8664; re-verify)
+  - vulnerability: CVE-2026-63209
+  # --- ISI-8664 iteration 4b: late grype wave (stdlib 1.27.x) ---
+  # GO-2026-7038   expires:2027-02-28   justification:stdlib fix 1.27.5 in binaries built on go1.27.4 (trivy/docker-cli tools); fix rides upstream respins (ISI-8664; re-verify)
+  - vulnerability: GO-2026-7038
+  # GO-2026-6605   expires:2027-02-28   justification:stdlib fix 1.27.2 wave in ffmpeg go1.27.1 binaries; fix rides upstream respins (ISI-8664; re-verify)
+  - vulnerability: GO-2026-6605
+  # GO-2026-6607   expires:2027-02-28   justification:stdlib fix 1.27.2 wave in ffmpeg go1.27.1 binaries; fix rides upstream respins (ISI-8664; re-verify)
+  - vulnerability: GO-2026-6607
+  # GO-2026-6608   expires:2027-02-28   justification:stdlib fix 1.27.2 wave in ffmpeg go1.27.1 binaries; fix rides upstream respins (ISI-8664; re-verify)
+  - vulnerability: GO-2026-6608
+  # GO-2026-6613   expires:2027-02-28   justification:stdlib fix 1.27.2 wave in ffmpeg go1.27.1 binaries; fix rides upstream respins (ISI-8664; re-verify)
+  - vulnerability: GO-2026-6613
