@@ -182,7 +182,16 @@ controlPlane:
       enabled: false
       exportImage: ""
       rustfsEndpoint: ""
-      s3SecretName: ""
+      # ISI-8701: the per-team S3 credential contract. When enabled, the team
+      # reconciler copies s3AccessKeyId/s3SecretAccessKey into the
+      # <s3SecretName> Secret in EVERY squad namespace at bootstrap — the
+      # EnvFrom target of the snapshot-export writer Job. Defaults are the
+      # well-known no-IAM RustFS root pair (read-only is route-enforced at
+      # the VIP proxy, ISI-8697), a coordination token rather than a
+      # privilege; override for any future IAM-scoped RustFS.
+      s3SecretName: "finalize-export-s3"
+      s3AccessKeyId: "rustfsadmin"
+      s3SecretAccessKey: "rustfsadmin"
       namespace: ""
 
   apiserver:
