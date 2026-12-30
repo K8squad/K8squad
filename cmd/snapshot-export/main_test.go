@@ -83,6 +83,30 @@ func TestPickMultitarKey(t *testing.T) {
 	}
 }
 
+// TestSelectSnapshotKeyFullKeys pins the real-world path: S3 ListObjectsV2 returns FULL keys
+// (prefix included), and selectSnapshotKey must strip the prefix to match, then re-add it so the
+// returned key is GetObject-usable. Regression guard — matching full keys against the relative
+// picker found the image in unit tests but never in production.
+func TestSelectSnapshotKeyFullKeys(t *testing.T) {
+	prefix := "atespaces/default/tags/1cd705dd-498a-49f0-8744-61530e82fcec/"
+	full := []string{
+		prefix + "manifest.json",
+		prefix + "checkpoint.img.zstd",
+		prefix + "fs/fscheckpoint.pb.zstd",
+		prefix + "fs/multtar.img.zstd",
+		prefix + "rootfs/multtar.img.zstd",
+	}
+	got, err := selectSnapshotKey(prefix, full)
+	if want := prefix + "fs/multtar.img.zstd"; err != nil || got != want {
+		t.Fatalf("selectSnapshotKey = (%q, %v), want %q", got, err, want)
+	}
+	// A rootfs image sitting under the same prefix must still be refused — the leading "root"
+	// keeps it off the ^fs/ anchor even after the prefix strip.
+	if _, err := selectSnapshotKey(prefix, []string{prefix + "rootfs/multtar.img.zstd", prefix + "manifest.json"}); err == nil {
+		t.Fatalf("selectSnapshotKey(rootfs only) = nil error, want refusal")
+	}
+}
+
 // TestExtractMultitarConcatenated pins the multi-volume semantics: two full tar archives (each
 // closed with its own zero-block terminator) concatenated into ONE stream extract as one tree —
 // the Go twin of tar --ignore-zeros.

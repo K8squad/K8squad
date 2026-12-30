@@ -186,7 +186,25 @@ func resolveKey(ctx context.Context, client *s3.Client, cfg config) (string, err
 	if len(keys) == 0 {
 		return "", fmt.Errorf("no objects under %s/%s — the substrate must finalize the tag before export", cfg.Bucket, prefix)
 	}
-	return pickMultitarKey(keys)
+	return selectSnapshotKey(prefix, keys)
+}
+
+// selectSnapshotKey picks the FULL object key of the durable-dir fs image from the keys listed
+// under prefix. ListObjectsV2 returns keys WITH the prefix (atespaces/{a}/tags/{t}/…), while
+// pickMultitarKey matches the in-tag relative path (fs/multtar.img…) — so strip the prefix before
+// matching and re-add it for the GetObject below. Pure + unit-pinned so the strip/match/re-add
+// round-trip can never silently regress (an earlier cut matched full keys against the relative
+// matcher and so found the image in unit tests but never in production).
+func selectSnapshotKey(prefix string, fullKeys []string) (string, error) {
+	rels := make([]string, 0, len(fullKeys))
+	for _, k := range fullKeys {
+		rels = append(rels, strings.TrimPrefix(k, prefix))
+	}
+	rel, err := pickMultitarKey(rels)
+	if err != nil {
+		return "", err
+	}
+	return prefix + rel, nil
 }
 
 // pickMultitarKey selects the durable-dir filesystem image — the workspace tree — from the keys
