@@ -45,7 +45,7 @@
       "dockerfile": "Dockerfile.toolchain-node",
       "context": ".",
       "buildArgs": {
-        "NODE_IMAGE": "node:22-alpine",
+        "NODE_IMAGE": "node:22.24.0-alpine",
         "NPM_VERSION": "12.2.1"
       },
       "note": "ISI-3444: the npm bundled in node:22-alpine ships tar 7.5.11 / brace-expansion 2.0.2 (CRITICAL CVE-2026-59873 / HIGH CVE-2026-13149). The Dockerfile upgrades the bundled npm to NPM_VERSION (12.0.2 declares tar ^7.5.19)."
@@ -86,7 +86,7 @@
       "dockerfile": "Dockerfile.toolchain-docker-cli",
       "context": ".",
       "buildArgs": {
-        "DOCKER_IMAGE": "docker:29-cli"
+        "DOCKER_IMAGE": "docker:29.10.2-cli"
       },
       "note": "CLI only \u2014 no daemon. The daemon stays the existing dockerd sidecar (see values.yaml tools comment). ISI-3444: docker:27-cli (alpine 3.21.3) gated on c-ares CVE-2026-33630 + stdlib/grpc/containerd CVEs in the docker/buildx/compose binaries; docker:29-cli carries the rebuilt binaries on a newer alpine."
     },
@@ -96,7 +96,7 @@
       "dockerfile": "Dockerfile.toolchain-uv",
       "context": ".",
       "buildArgs": {
-        "UV_VERSION": "0.5.31"
+        "UV_VERSION": "0.13.17"
       }
     },
     {
@@ -170,7 +170,7 @@
       "dockerfile": "Dockerfile.toolchain-semgrep",
       "context": ".",
       "buildArgs": {
-        "SEMGREP_IMAGE": "semgrep/semgrep:1.95.0"
+        "SEMGREP_IMAGE": "semgrep/semgrep:1.190.0"
       },
       "note": "ISI-5768 skill-catalog expansion (§3.6 Security, sast-scan skill). Rebases the official semgrep/semgrep image for K8squad-owned SBOM+sign. Catalog tag 1 tracks the semgrep 1.x line (1.95.0 at authoring). Long-tail image — NOT in the default catalog."
     },
@@ -190,7 +190,7 @@
       "dockerfile": "Dockerfile.toolchain-trivy",
       "context": ".",
       "buildArgs": {
-        "TRIVY_IMAGE": "aquasec/trivy:0.71.0"
+        "TRIVY_IMAGE": "aquasec/trivy:0.77.0"
       },
       "note": "ISI-5768 skill-catalog expansion (§3.6 Security, vuln-scan skill). Rebases the official aquasec/trivy image for K8squad-owned SBOM+sign. Catalog tag 0.71 tracks the trivy 0.71.x line (ISI-7282: 0.58.2 to 0.71.0, CVE-2026-54448 fix). Long-tail image — NOT in the default catalog."
     },
@@ -200,7 +200,7 @@
       "dockerfile": "Dockerfile.toolchain-grype",
       "context": ".",
       "buildArgs": {
-        "GRYPE_VERSION": "0.104.1"
+        "GRYPE_VERSION": "0.124.0"
       },
       "note": "ISI-5768 skill-catalog expansion (§3.6 Security, vuln-scan skill, trivy cross-check). grype (Anchore); static Go binary installed via official install.sh. Catalog tag 0.104 tracks the grype 0.104.x line (ISI-7282: 0.87.0 to 0.104.1, CVE-2025-65965 fix). Long-tail image — NOT in the default catalog."
     },
@@ -222,7 +222,7 @@
       "dockerfile": "Dockerfile.toolchain-ffmpeg",
       "context": ".",
       "buildArgs": {
-        "FFMPEG_IMAGE": "linuxserver/ffmpeg:7.1.1"
+        "FFMPEG_IMAGE": "linuxserver/ffmpeg:9.0.2-cli-ls87"
       },
       "note": "ISI-5768 skill-catalog expansion (§3.2 Design, video-gen skill). Rebases linuxserver/ffmpeg:7.1.1 (multi-arch, actively maintained, includes ffprobe + x264/x265/aac) for K8squad-owned SBOM+sign. Catalog tag 7 tracks the ffmpeg 7.x line. Long-tail — NOT in the default catalog."
     },
@@ -232,7 +232,7 @@
       "dockerfile": "Dockerfile.toolchain-marp",
       "context": ".",
       "buildArgs": {
-        "NODE_IMAGE": "node:22-alpine",
+        "NODE_IMAGE": "node:22.24.0-alpine",
         "MARP_VERSION": "4.1.1"
       },
       "note": "ISI-5768 skill-catalog expansion (§3.2 Design, slides-deck skill). marp-cli (@marp-team/marp-cli) on node:22-alpine; uses system chromium (apk) for PDF/PPTX export — skips puppeteer's own 100MB+ chromium download. Catalog tag 4 tracks the marp-cli 4.x line. Long-tail — NOT in the default catalog."
@@ -244,7 +244,7 @@
       "context": ".",
       "buildArgs": {
         "PYTHON_IMAGE": "python:3.12-alpine",
-        "TYPST_VERSION": "0.13.1",
+        "TYPST_VERSION": "0.15.1",
         "WEASYPRINT_VERSION": "62.3"
       },
       "note": "ISI-5768 skill-catalog expansion (§3.3 Content, doc-convert skill). Multi-tool image: pandoc binary from pandoc/core:3.6.3, weasyprint (pip for HTML→PDF) and typst (static musl binary for typesetting PDF) layered on python:3.12-alpine. Catalog tag 3 tracks the pandoc 3.x line. Long-tail — NOT in the default catalog."

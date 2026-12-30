@@ -16,6 +16,6 @@ LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
 # rolling base ref (same pattern as Dockerfile.toolchain-python). protobuf stays <5
 # (patch floor only) to respect semgrep own dependency pin.
 USER root
-RUN apk upgrade --no-cache git openssh sqlite-libs \
+RUN apk upgrade --no-cache\
  && pip install --no-cache-dir --upgrade "certifi>=2026.10.18" "protobuf>=4.25.8,<5"
 ENTRYPOINT ["/usr/local/bin/semgrep"]

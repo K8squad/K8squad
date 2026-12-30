@@ -10,5 +10,6 @@ LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
       org.opencontainers.image.title="k8squad toolchain: trivy"
 # ISI-7282: keep the alpine git package >= 2.45.3-r0 (CVE-2024-52006) whatever base
 # vintage the aquasec image ships.
-RUN apk add --no-cache "git>=2.45.3-r0"
+RUN apk upgrade --no-cache \
+ && apk add --no-cache "git>=2.45.3-r0"
 ENTRYPOINT ["/usr/local/bin/trivy"]

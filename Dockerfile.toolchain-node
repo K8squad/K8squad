@@ -4,10 +4,11 @@
 ARG NODE_IMAGE=node:22-alpine
 FROM ${NODE_IMAGE} AS src
 
-FROM alpine:3.21
+FROM alpine:3.24
 LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
       org.opencontainers.image.title="k8squad toolchain: node"
-RUN apk add --no-cache libstdc++ ca-certificates
+RUN apk upgrade --no-cache \
+ && apk add --no-cache libstdc++ ca-certificates
 COPY --from=src /usr/local/bin/node /usr/local/bin/node
 COPY --from=src /usr/local/lib/node_modules /usr/local/lib/node_modules
 # ISI-3444: the npm bundled in node:22-alpine ships tar 7.5.11 (CRITICAL

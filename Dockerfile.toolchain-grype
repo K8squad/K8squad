@@ -4,7 +4,7 @@
 # from the GitHub release. Complements trivy as a cross-check scanner (the toolchain
 # lane itself runs a grype cross-check on every publish). Multi-arch: linux/amd64 +
 # linux/arm64 via TARGETARCH (buildx).
-FROM alpine:3.21 AS fetch
+FROM alpine:3.24 AS fetch
 # ISI-7282: 0.104.1 is the CVE-2025-65965 fix floor (14 findings at 0.87.0).
 ARG GRYPE_VERSION=0.104.1
 ARG TARGETARCH
@@ -14,7 +14,8 @@ RUN apk add --no-cache curl \
  && sh /tmp/install.sh -b /usr/local/bin "v${GRYPE_VERSION}" \
  && rm /tmp/install.sh
 
-FROM alpine:3.21
+FROM alpine:3.24
+RUN apk upgrade --no-cache
 LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
       org.opencontainers.image.title="k8squad toolchain: grype"
 COPY --from=fetch /usr/local/bin/grype /usr/local/bin/grype

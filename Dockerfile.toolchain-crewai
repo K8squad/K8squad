@@ -8,7 +8,7 @@
 # pinning crewai[a2a]==1.15.28 here satisfies ADR-017 reproducibility for
 # the host half (module wire contract: ISI-6547 docs/crewai-integration.md).
 ARG PYTHON_IMAGE=python:3.12-slim
-ARG UV_VERSION=0.5.31
+ARG UV_VERSION=0.13.17
 ARG CREWAI_VERSION=1.15.28
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
@@ -27,6 +27,7 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 
 # Install the pinned crewai[a2a] extra into the system Python so the crew
 # A2A server imports resolve without activating a virtual environment.
-RUN uv pip install --system "crewai[a2a]==${CREWAI_VERSION}"
+RUN uv pip install --system "crewai[a2a]==${CREWAI_VERSION}" \
+ && uv pip install --no-cache --system "mcp>=1.30.0" "uv>=0.13.4"
 
 ENTRYPOINT ["python3"]

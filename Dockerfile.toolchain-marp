@@ -11,7 +11,8 @@ LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
 # Chromium headless is required for PDF/PPTX export (marp --pdf / --pptx).
 # puppeteer env vars tell marp-cli to use the system-installed chromium rather than
 # downloading its own bundle — avoids the puppeteer 100MB+ download in the image.
-RUN apk add --no-cache chromium \
+RUN apk upgrade --no-cache \
+ && apk add --no-cache chromium \
  && npm install -g --no-fund --no-audit "@marp-team/marp-cli@${MARP_VERSION}" \
  && npm cache clean --force
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
