@@ -46,3 +46,4 @@ dist/
 /_isi*/
 /apiserver
 /cmd/shim/ksquad-system-context.txt
+/cmd/snapshot-export/snapshot-export
