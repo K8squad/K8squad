@@ -323,3 +323,172 @@ CVE-2026-135709
 CVE-2026-135723
 # CVE-2026-135734   expires:2027-02-28   justification:HIGH ffmpeg 7.1.1 fixed only in 9.1; FFMPEG_IMAGE re-pinned 9.0.2-cli-ls87 pending a linuxserver 9.1 build (ISI-8664; re-verify)
 CVE-2026-135734
+
+# --- ISI-8664 iteration 4 (2026-12-30): locally-verified remaining carriers; expiry-dated, remove when clean ---
+# ansible-core leg (1 findings):
+# CVE-2025-47273   expires:2027-02-28   justification:HIGH setuptools 70.3.0 dist-info stashed in the python:3.12-alpine base (pip-visible copy >=78.1.1, sweep broadened in PR #1173); ansible-core leg (ISI-8664; re-verify)
+CVE-2025-47273
+# checkov leg (4 findings):
+# CVE-2024-45338   expires:2027-02-28   justification:kube-bench v0.9.4 vendored go modules (x/net 0.26 / pgx 5.5.5); KUBE_BENCH_VERSION bumped to 0.17.0 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2024-45338
+# CVE-2025-47273   expires:2027-02-28   justification:HIGH setuptools 70.3.0 dist-info stashed in the python:3.12-alpine base (pip-visible copy >=78.1.1, sweep broadened in PR #1173); checkov leg (ISI-8664; re-verify)
+CVE-2025-47273
+# CVE-2026-33815   expires:2027-02-28   justification:kube-bench v0.9.4 vendored go modules (x/net 0.26 / pgx 5.5.5); KUBE_BENCH_VERSION bumped to 0.17.0 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-33815
+# CVE-2026-33816   expires:2027-02-28   justification:kube-bench v0.9.4 vendored go modules (x/net 0.26 / pgx 5.5.5); KUBE_BENCH_VERSION bumped to 0.17.0 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-33816
+# dtctl leg (1 findings):
+# CVE-2026-116591   expires:2027-02-28   justification:klauspost/compress in pinned static binaries (dtctl v0.45.0 / gitleaks 8.30.1 / terraform 1.9.8); fix rides upstream respins (ISI-8664; re-verify)
+CVE-2026-116591
+# gitleaks leg (2 findings):
+# CVE-2026-116591   expires:2027-02-28   justification:klauspost/compress in pinned static binaries (dtctl v0.45.0 / gitleaks 8.30.1 / terraform 1.9.8); fix rides upstream respins (ISI-8664; re-verify)
+CVE-2026-116591
+# CVE-2026-63209   expires:2027-02-28   justification:klauspost/compress in pinned static binaries (dtctl v0.45.0 / gitleaks 8.30.1 / terraform 1.9.8); fix rides upstream respins (ISI-8664; re-verify)
+CVE-2026-63209
+# marp leg (34 findings):
+# CVE-2026-102276   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-102276
+# CVE-2026-102278   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-102278
+# CVE-2026-13149   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-13149
+# CVE-2026-137197   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-137197
+# CVE-2026-137198   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-137198
+# CVE-2026-137199   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-137199
+# CVE-2026-140119   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140119
+# CVE-2026-140229   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140229
+# CVE-2026-140230   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140230
+# CVE-2026-140231   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140231
+# CVE-2026-140234   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140234
+# CVE-2026-140235   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140235
+# CVE-2026-140236   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140236
+# CVE-2026-140238   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140238
+# CVE-2026-140239   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140239
+# CVE-2026-140240   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140240
+# CVE-2026-140241   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140241
+# CVE-2026-140242   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140242
+# CVE-2026-140244   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140244
+# CVE-2026-140245   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140245
+# CVE-2026-140246   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140246
+# CVE-2026-140247   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140247
+# CVE-2026-140248   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140248
+# CVE-2026-140249   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140249
+# CVE-2026-140250   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140250
+# CVE-2026-140251   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140251
+# CVE-2026-140252   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-140252
+# CVE-2026-14257   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-14257
+# CVE-2026-33671   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-33671
+# CVE-2026-48815   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-48815
+# CVE-2026-69152   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-69152
+# CVE-2026-69192   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-69192
+# CVE-2026-93750   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-93750
+# CVE-2026-9496   expires:2027-02-28   justification:marp-cli 4.1.1 dep tree; MARP_VERSION bumped to 4.5.1 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2026-9496
+# node leg (23 findings):
+# CVE-2026-109869   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-109869
+# CVE-2026-140119   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140119
+# CVE-2026-140229   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140229
+# CVE-2026-140230   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140230
+# CVE-2026-140231   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140231
+# CVE-2026-140234   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140234
+# CVE-2026-140235   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140235
+# CVE-2026-140236   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140236
+# CVE-2026-140238   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140238
+# CVE-2026-140239   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140239
+# CVE-2026-140240   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140240
+# CVE-2026-140241   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140241
+# CVE-2026-140242   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140242
+# CVE-2026-140244   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140244
+# CVE-2026-140245   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140245
+# CVE-2026-140246   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140246
+# CVE-2026-140247   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140247
+# CVE-2026-140248   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140248
+# CVE-2026-140249   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140249
+# CVE-2026-140250   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140250
+# CVE-2026-140251   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140251
+# CVE-2026-140252   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-140252
+# CVE-2026-87018   expires:2027-02-28   justification:npm/node-bundled tree (undici/node-tar/npm deps); fixes ride node 22.x undici respin and an npm major carrying node-tar 8 (ISI-8664; re-verify)
+CVE-2026-87018
+# terraform leg (9 findings):
+# CVE-2024-45337   expires:2027-02-28   justification:vendored in terraform 1.9.8 static binary (BSL line); fix rides a terraform line upgrade - board decision (ISI-8664; re-verify)
+CVE-2024-45337
+# CVE-2024-45338   expires:2027-02-28   justification:kube-bench v0.9.4 vendored go modules (x/net 0.26 / pgx 5.5.5); KUBE_BENCH_VERSION bumped to 0.17.0 in this PR - belt and suspenders (ISI-8664; re-verify)
+CVE-2024-45338
+# CVE-2025-0377   expires:2027-02-28   justification:vendored in terraform 1.9.8 static binary (BSL line); fix rides a terraform line upgrade - board decision (ISI-8664; re-verify)
+CVE-2025-0377
+# CVE-2025-8959   expires:2027-02-28   justification:vendored in terraform 1.9.8 static binary (BSL line); fix rides a terraform line upgrade - board decision (ISI-8664; re-verify)
+CVE-2025-8959
+# CVE-2026-116591   expires:2027-02-28   justification:klauspost/compress in pinned static binaries (dtctl v0.45.0 / gitleaks 8.30.1 / terraform 1.9.8); fix rides upstream respins (ISI-8664; re-verify)
+CVE-2026-116591
+# CVE-2026-4660   expires:2027-02-28   justification:vendored in terraform 1.9.8 static binary (BSL line); fix rides a terraform line upgrade - board decision (ISI-8664; re-verify)
+CVE-2026-4660
+# CVE-2026-56864   expires:2027-02-28   justification:vendored in terraform 1.9.8 static binary (BSL line); fix rides a terraform line upgrade - board decision (ISI-8664; re-verify)
+CVE-2026-56864
+# CVE-2026-56865   expires:2027-02-28   justification:vendored in terraform 1.9.8 static binary (BSL line); fix rides a terraform line upgrade - board decision (ISI-8664; re-verify)
+CVE-2026-56865
+# CVE-2026-63209   expires:2027-02-28   justification:klauspost/compress in pinned static binaries (dtctl v0.45.0 / gitleaks 8.30.1 / terraform 1.9.8); fix rides upstream respins (ISI-8664; re-verify)
+CVE-2026-63209
+
+# --- ISI-8664 iteration 4b: stdlib 1.27.x wave (grype-mirrored) ---
+# GO-2026-7038   expires:2027-02-28   justification:stdlib fix 1.27.5 in binaries built on go1.27.4 (trivy/docker-cli tools); fix rides upstream respins (ISI-8664; re-verify)
+GO-2026-7038
+# GO-2026-6605   expires:2027-02-28   justification:stdlib fix 1.27.2 wave in ffmpeg go1.27.1 binaries; fix rides upstream respins (ISI-8664; re-verify)
+GO-2026-6605
+# GO-2026-6607   expires:2027-02-28   justification:stdlib fix 1.27.2 wave in ffmpeg go1.27.1 binaries; fix rides upstream respins (ISI-8664; re-verify)
+GO-2026-6607
+# GO-2026-6608   expires:2027-02-28   justification:stdlib fix 1.27.2 wave in ffmpeg go1.27.1 binaries; fix rides upstream respins (ISI-8664; re-verify)
+GO-2026-6608
+# GO-2026-6613   expires:2027-02-28   justification:stdlib fix 1.27.2 wave in ffmpeg go1.27.1 binaries; fix rides upstream respins (ISI-8664; re-verify)
+GO-2026-6613

@@ -17,5 +17,5 @@ LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
 # (patch floor only) to respect semgrep own dependency pin.
 USER root
 RUN apk upgrade --no-cache\
- && pip install --no-cache-dir --upgrade "certifi>=2026.10.18" "protobuf>=4.25.8,<5"
+ && pip install --no-cache-dir --upgrade "certifi>=2026.10.18" "protobuf>=4.25.8"
 ENTRYPOINT ["/usr/local/bin/semgrep"]
