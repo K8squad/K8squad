@@ -257,3 +257,33 @@ when unset. The Secret is created out-of-band (never inlined in values), e.g.:
       key: {{ ($j.key | default "key") | quote }}
 {{- end }}
 {{- end -}}
+
+{{- define "k8squad.finalizeExportEnv" -}}
+{{- /* ISI-8671 (ISI-8621 follow-on): the operator env contract cmd/operator's
+       finalizeExportConfigFromEnv reads — rendered ONLY when the feature is enabled, matching the
+       k8squad.buildReaderPodEnv idiom. Dark by default: with finalizeExport.enabled=false (the
+       default) NOTHING renders and the reconciler is inert. exportImage falls back to the
+       chart-resolved ksquad-snapshot-export image (same registry/tag conventions as every other
+       component); the S3 endpoint + credential Secret (kagent-rustfs-credentials per the ISI-8668
+       contract) and the optional default writer-Job namespace ride from values. */ -}}
+{{- $fe := .Values.controlPlane.operator.finalizeExport | default dict -}}
+{{- if $fe.enabled -}}
+{{- $img := $fe.exportImage | default (include "k8squad.image" (dict "root" . "component" "snapshot-export")) -}}
+- name: KSQUAD_FINALIZE_EXPORT_ENABLED
+  value: "true"
+- name: KSQUAD_FINALIZE_EXPORT_IMAGE
+  value: {{ $img | quote }}
+{{- with $fe.rustfsEndpoint }}
+- name: KSQUAD_FINALIZE_EXPORT_RUSTFS_ENDPOINT
+  value: {{ . | quote }}
+{{- end }}
+{{- with $fe.s3SecretName }}
+- name: KSQUAD_FINALIZE_EXPORT_S3_SECRET
+  value: {{ . | quote }}
+{{- end }}
+{{- with $fe.namespace }}
+- name: KSQUAD_FINALIZE_EXPORT_NAMESPACE
+  value: {{ . | quote }}
+{{- end }}
+{{- end -}}
+{{- end -}}

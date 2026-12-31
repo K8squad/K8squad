@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1.9
+# ksquad-snapshot-export — the finalize-export writer-Job entrypoint (ISI-8671; the ISI-8668
+# retrieval contract, decision (B)). One tiny container whose whole job is to carry the S3 client
+# the control plane must never have (ISI-8621's S3-free hard constraint): it reads the finalized
+# checkpoint bundle under atespaces/{atespace}/tags/{tagId}/ from RUSTFS_ENDPOINT, zstd-decodes
+# the durable-dir filesystem image (fs/multtar.img.zstd) and atomically swaps the extracted
+# workspace tree onto the Project PVC mounted at /workspace. Built from the nested Go module
+# cmd/snapshot-export (own go.mod: the aws-sdk-go-v2 dependency it exists to carry must never
+# land in the S3-free root module). Multi-arch cross-compile -> static distroless non-root, the
+# same shape as buildreader/event-relay/scm-webhook.
+
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY cmd/snapshot-export/go.mod cmd/snapshot-export/go.sum ./cmd/snapshot-export/
+RUN --mount=type=cache,target=/go/pkg/mod cd cmd/snapshot-export && go mod download
+COPY cmd/snapshot-export/ ./cmd/snapshot-export/
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -C cmd/snapshot-export -trimpath -ldflags="-s -w" -o /out/snapshot-export .
+
+FROM gcr.io/distroless/static-debian12:nonroot
+LABEL org.opencontainers.image.source="https://github.com/K8squad/K8squad" \
+      org.opencontainers.image.title="ksquad-snapshot-export" \
+      org.opencontainers.image.description="KSquad finalize-export writer: materializes a finalized agentsubstrate Run snapshot tree onto the Project PVC (ISI-8671 / ISI-8668)" \
+      org.opencontainers.image.licenses="Apache-2.0"
+WORKDIR /workspace
+COPY --from=build /out/snapshot-export /usr/local/bin/snapshot-export
+# The writer Job pins RunAsUser 1000 / FSGroup 1000 (exportjob); the image default stays the
+# distroless nonroot uid. Staging happens on the PVC mount itself, so the image needs no writable
+# root-filesystem path.
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/snapshot-export"]

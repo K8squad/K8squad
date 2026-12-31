@@ -94,6 +94,8 @@ spec:
         - name: KSQUAD_WORKSPACE_ACCESS_MODE
           value: {{ . | quote }}
         {{- end }}
+        {{- /* ISI-8671: finalize-export enablement env (dark unless controlPlane.operator.finalizeExport.enabled). */}}
+        {{- include "k8squad.finalizeExportEnv" . | nindent 8 }}
         {{- with .Values.controlPlane.operator.extraEnv }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

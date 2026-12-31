@@ -1571,6 +1571,26 @@ func main() {
 						"run.id", runID, "a2a.task.id", a2aTaskID,
 						"state", string(res.Status.State), "reason", res.Status.Reason)
 				}
+				// ISI-8671: finalize-export enablement — the PRODUCER half. A settled
+				// SUCCEEDED follow whose artifact set carries the agentsubstrate
+				// ate-snapshot pointer (kind "ate-snapshot", uri
+				// "ate://atespaces/<a>/tags/<t>" — the dispatch lane's §5 terminal pointer)
+				// records the coord.artifact row the finalize-export reconciler is gated
+				// on. BEFORE the settle marker: Settle is at-most-once, so the row lands
+				// first — a crash between the two leaves a retry path for the row, never
+				// for the marker. Best-effort and logged: a transient DB failure degrades
+				// to no-export for this run (inhouse-equivalent), never a failed settle.
+				if outcome == coord.SettleOutcomeSucceeded {
+					if pointer, ok := atePointerFromArtifacts(res.Artifacts); ok {
+						if err := recordAteSnapshot(context.Background(), db, a2aTaskID, runID, pointer); err != nil {
+							ctrl.Log.Error(err, "finalize-export ate-snapshot pointer record failed (export will not fire for this run)",
+								"run.id", runID, "a2a.task.id", a2aTaskID)
+						} else {
+							ctrl.Log.Info("finalize-export ate-snapshot pointer recorded",
+								"run.id", runID, "atespace", pointer.Atespace, "tag", pointer.TagID)
+						}
+					}
+				}
 				// Durable marker FIRST — §2.2 ordering is a correctness invariant.
 				if settler != nil {
 					// ISI-5032 (ISI-5028 hypothesis 3): thread the follow's
