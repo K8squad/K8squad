@@ -173,7 +173,13 @@ func clusterRoleRulesByName(t *testing.T, chart, suffix string) []rbacv1.PolicyR
 // lockstep test only inspects the first (operator) rules block — and re-open the
 // kube-layer 403 this change (ISI-3550) fixed. The DIRECT client (client.New)
 // does get+create+update on every compose kind and list only on teams; no
-// watch (no informers), no patch, no delete. Update this expectation only when
+// patch, no delete. WATCH (ISI-8719/ISI-8720): every ksquad.io kind granted
+// `list` is ALSO read through the shared informer cache
+// (internal/apiserver/cache.go NewCacheReader); each informer holds a WATCH
+// open after its initial LIST, so list-without-watch left the Project informer
+// unhealthy, WaitForCacheSync blocked and console project creation spun
+// forever (live on k8squad-test onboarding, 2026-12-31). `watch` joins every
+// listed kind — pinned by TestApiserverClusterRoleCachesWatchGuard. Update this expectation only when
 // the compose client's verb usage actually changes (internal/apiserver/composecrd.go).
 // agents also carries `list` (ISI-3680 F1): credentialtest.go agentsReferencing()
 // lists agents to mirror per-agent test-result annotations — without it the
@@ -214,18 +220,18 @@ func TestApiserverClusterRoleLeastPrivilege(t *testing.T) {
 	got := clusterRoleRulesByName(t, string(chartYAML), "apiserver")
 
 	want := []rbacv1.PolicyRule{
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"teams"}, Verbs: []string{"get", "list", "create", "update"}},
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"agents"}, Verbs: []string{"get", "list", "create", "update"}},
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"projects"}, Verbs: []string{"get", "list", "create", "update"}},
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"skills"}, Verbs: []string{"get", "list", "create", "update"}},
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"roles"}, Verbs: []string{"get", "list", "create", "update"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"teams"}, Verbs: []string{"get", "list", "create", "update", "watch"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"agents"}, Verbs: []string{"get", "list", "create", "update", "watch"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"projects"}, Verbs: []string{"get", "list", "create", "update", "watch"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"skills"}, Verbs: []string{"get", "list", "create", "update", "watch"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"roles"}, Verbs: []string{"get", "list", "create", "update", "watch"}},
 		// modelconfigs moved OFF this ClusterRole (ISI-7354): the org-default
 		// singleton write/read is a namespaced Role in the release namespace —
 		// see TestApiserverModelConfigRoleLeastPrivilege below. A cluster-scoped
 		// grant let one install's apiserver mutate another install's default.
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"agentruntimes", "runs"}, Verbs: []string{"get", "list"}},
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"egresspolicies"}, Verbs: []string{"get", "list"}},
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"otelconfigs"}, Verbs: []string{"get", "list", "create", "update"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"agentruntimes", "runs"}, Verbs: []string{"get", "list", "watch"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"egresspolicies"}, Verbs: []string{"get", "list", "watch"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"otelconfigs"}, Verbs: []string{"get", "list", "create", "update", "watch"}},
 		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list", "create", "delete"}},
 		{APIGroups: []string{""}, Resources: []string{"services"}, Verbs: []string{"get", "list", "create", "delete"}},
 		// persistentvolumeclaims get (ISI-5685): the reader-spec resolver GETs the
@@ -261,6 +267,43 @@ func TestApiserverClusterRoleLeastPrivilege(t *testing.T) {
 // write, ISI-5005, is a namespaced Role in the operator namespace, not a
 // ClusterRole). The rules block is plain YAML — templating only appears in
 // metadata (name/namespace) — so it unmarshals on its own.
+// TestApiserverClusterRoleCachesWatchGuard (ISI-8720, parent ISI-8719): every
+// ksquad.io kind the apiserver ClusterRole grants `list` on is read through the
+// shared informer cache (internal/apiserver/cache.go NewCacheReader: the read
+// models in teams.go, org.go, overview.go, fleetlist.go, otelconfig.go and the
+// compose path's projects). A controller-runtime informer syncs on its initial
+// LIST and then holds a WATCH open; without `watch` the WATCH 403s silently in
+// prod — the informer goes unhealthy, WaitForCacheSync blocks and the console
+// project-create form spins forever (live incident 2026-12-31 on the
+// k8squad-test onboarding install: hotfixed live, made durable here).
+// LeastPrivilege pins exact verb sets, but a NEW cached kind only carries
+// whatever verbs its author writes — this guard makes
+// "ksquad.io + list => watch" explicit so the gap cannot recur.
+func TestApiserverClusterRoleCachesWatchGuard(t *testing.T) {
+	chartYAML, err := os.ReadFile("templates/control-plane/rbac.yaml")
+	if err != nil {
+		t.Fatalf("read chart rbac.yaml: %v", err)
+	}
+	rules := clusterRoleRulesByName(t, string(chartYAML), "apiserver")
+	for _, r := range rules {
+		if len(r.APIGroups) != 1 || r.APIGroups[0] != "ksquad.io" {
+			continue
+		}
+		var hasList, hasWatch bool
+		for _, v := range r.Verbs {
+			switch v {
+			case "list":
+				hasList = true
+			case "watch":
+				hasWatch = true
+			}
+		}
+		if hasList && !hasWatch {
+			t.Errorf("apiserver ClusterRole grants list without watch on ksquad.io %v: the shared informer cache cannot hold its WATCH open, so the informer never syncs and reads 403 or hang in prod (ISI-8719/ISI-8720)", r.Resources)
+		}
+	}
+}
+
 func roleRulesByName(t *testing.T, chart, suffix string) []rbacv1.PolicyRule {
 	t.Helper()
 	for _, d := range splitChartDocs(chart) {
