@@ -376,3 +376,322 @@ func TestThreadWorkItemsNotImplemented(t *testing.T) {
 		t.Fatalf("seamless host: got %d, want 501", rec.Code)
 	}
 }
+
+// ── ADR-0038 S1 (ISI-8712, parent ISI-8708): the agent filing lane ──────────
+// The RBAC matrix the story acceptance demands, over the same full NewServer
+// wiring as the human tests: flag off ⇒ agent 403; non-custodian ⇒ 403;
+// cross-team scope ⇒ 403; the custodian mint ⇒ 201 with provenance; a replay
+// converges on ONE ticket set (200, nothing re-minted); a claim without cited
+// sourceMessageIds ⇒ 400; an in-flight foreign claim ⇒ 409; the human path is
+// unaffected with the lane fully on.
+
+// fakeThreadFilingStore stands in for the discussion Store's custodian read +
+// filing ledger, recording every call.
+type fakeThreadFilingStore struct {
+	custodian  bool
+	custErr    error
+	claimErr   error
+	recordErr  error
+	claims     map[string]bool
+	stored     map[string][]string
+	gotAgent   string
+	gotRun     string
+	gotCustMsg uuid.UUID
+	gotClaim   [2]uuid.UUID
+	claimsMade int
+	records    [][]string
+}
+
+func filingKey(threadID, messageID uuid.UUID) string {
+	return threadID.String() + "|" + messageID.String()
+}
+
+func (f *fakeThreadFilingStore) IsThreadFilingCustodian(_ context.Context, messageID uuid.UUID, agentName string) (bool, error) {
+	f.gotCustMsg, f.gotAgent = messageID, agentName
+	return f.custodian, f.custErr
+}
+
+func (f *fakeThreadFilingStore) ClaimThreadFiling(_ context.Context, threadID, messageID uuid.UUID, agentName, runID string) (bool, []string, error) {
+	f.gotClaim = [2]uuid.UUID{threadID, messageID}
+	f.gotAgent, f.gotRun = agentName, runID
+	if f.claimErr != nil {
+		return false, nil, f.claimErr
+	}
+	k := filingKey(threadID, messageID)
+	if f.claims == nil {
+		f.claims = map[string]bool{}
+	}
+	if f.claims[k] {
+		return false, f.stored[k], nil // replay: the stored set (nil ⇒ in flight)
+	}
+	f.claims[k] = true
+	f.claimsMade++
+	return true, nil, nil
+}
+
+func (f *fakeThreadFilingStore) RecordThreadFiling(_ context.Context, threadID, messageID uuid.UUID, ids []string) error {
+	k := filingKey(threadID, messageID)
+	if f.stored == nil {
+		f.stored = map[string][]string{}
+	}
+	f.stored[k] = ids
+	f.records = append(f.records, ids)
+	return f.recordErr
+}
+
+// testAgentFilingServer mirrors testThreadWorkItemsServer with the ADR-0038 S1
+// wiring: the filing seam + the D5 flag position, and the agent session
+// carrying a Run id. The agent deliberately holds NO project role row — the
+// guard split (requireThreadTicketerRole) must carry Run-identity bearers past
+// the role wall to the handler, exactly like the thread-messages verb.
+func testAgentFilingServer(t *testing.T, teamID uuid.UUID, threads DiscussionThreadReader, store WorkItemWriter, refs ProjectRefResolver, filing ThreadFilingStore, enabled bool) http.Handler {
+	t.Helper()
+	agentID, runID := "agent:builder", "run-42"
+	resolver := &StaticSessionResolver{Sessions: map[string]discussion.AuthorContext{
+		devToken:   {Principal: "user:alice", TeamID: teamID},
+		agentToken: {Principal: "agent:builder", TeamID: teamID, AgentID: &agentID, RunID: &runID},
+	}}
+	roles := fakeRoleResolver{roles: map[string]map[string]string{
+		"user:alice": {"proj-ok": "contributor"},
+	}}
+	srv := NewServer(Options{
+		Authenticator:                NewCookieAuthenticator(resolver),
+		Discussion:                   discussion.NewHandler(nil),
+		DiscussionThreads:            threads,
+		DiscussionThreadFiling:       filing,
+		DiscussionAgentFilingEnabled: enabled,
+		WorkItemWrites:               store,
+		ProjectRoles:                 roles,
+		ProjectRefs:                  refs,
+	})
+	return srv.Handler()
+}
+
+// threadFilingResp decodes the agent replay's 200 body.
+type threadFilingResp struct {
+	Status      string   `json:"status"`
+	ThreadID    string   `json:"threadId"`
+	Count       int      `json:"count"`
+	WorkItemIDs []string `json:"workItemIds"`
+}
+
+// Matrix (1) — D5 flag off: the agent 403s with the human-only message even
+// with the filing seam fully wired; nothing is claimed or minted. The agent
+// session holds no project role, so this also proves the guard split — without
+// it the agent would die at the role wall with a 404 instead.
+func TestThreadWorkItemsAgentFlagOffRefused(t *testing.T) {
+	teamID, threadID := uuid.New(), uuid.New()
+	threads := &fakeThreadReader{thread: liveThread("proj-ok", teamID, threadID)}
+	writer := &recordingThreadTicketer{}
+	filing := &fakeThreadFilingStore{custodian: true}
+	h := testAgentFilingServer(t, teamID, threads, writer, nil, filing, false)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, postThreadWorkItems("proj-ok", threadID.String(), `{"tickets":[{"title":"x","sourceMessageIds":["`+uuid.NewString()+`"]}]}`, agentToken))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("flag-off agent mint: got %d, want 403 (body %s)", rec.Code, rec.Body.String())
+	}
+	if len(writer.calls) != 0 || filing.claimsMade != 0 {
+		t.Fatalf("flag off must mint/claim nothing: %d creates, %d claims", len(writer.calls), filing.claimsMade)
+	}
+}
+
+// Matrix (2) — D4 custodian wall: flag on, no designation recorded for this
+// agent ⇒ 403, no claim, no mint.
+func TestThreadWorkItemsAgentNonCustodianRefused(t *testing.T) {
+	teamID, threadID, mid := uuid.New(), uuid.New(), uuid.New()
+	threads := &fakeThreadReader{thread: liveThread("proj-ok", teamID, threadID)}
+	writer := &recordingThreadTicketer{}
+	filing := &fakeThreadFilingStore{custodian: false}
+	h := testAgentFilingServer(t, teamID, threads, writer, nil, filing, true)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, postThreadWorkItems("proj-ok", threadID.String(), `{"tickets":[{"title":"x","sourceMessageIds":["`+mid.String()+`"]}]}`, agentToken))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-custodian mint: got %d, want 403 (body %s)", rec.Code, rec.Body.String())
+	}
+	if filing.gotCustMsg != mid {
+		t.Fatalf("custodian check must key on the cited triggering message, got %s", filing.gotCustMsg)
+	}
+	if len(writer.calls) != 0 || filing.claimsMade != 0 {
+		t.Fatalf("non-custodian must mint/claim nothing: %d creates, %d claims", len(writer.calls), filing.claimsMade)
+	}
+}
+
+// Matrix (3) — D4 team-scope wall: the Run principal's team scope ≠ the
+// thread's owning team ⇒ 403 before any custodian work (the custodian answer
+// is true so the scope wall is the only wall in play).
+func TestThreadWorkItemsAgentCrossTeamScopeRefused(t *testing.T) {
+	teamID, threadID, mid := uuid.New(), uuid.New(), uuid.New()
+	owningTeam := uuid.New()
+	threads := &fakeThreadReader{thread: liveThread("ns/demo", owningTeam, threadID)}
+	writer := &recordingThreadTicketer{}
+	filing := &fakeThreadFilingStore{custodian: true}
+	h := testAgentFilingServer(t, teamID, threads, writer, fakeThreadProjectRefs{uid: "uid-1", team: owningTeam.String()}, filing, true)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, postThreadWorkItems("ns%2Fdemo", threadID.String(), `{"tickets":[{"title":"x","sourceMessageIds":["`+mid.String()+`"]}]}`, agentToken))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-team agent mint: got %d, want 403 (body %s)", rec.Code, rec.Body.String())
+	}
+	if len(writer.calls) != 0 || filing.claimsMade != 0 {
+		t.Fatalf("cross-team must mint/claim nothing: %d creates, %d claims", len(writer.calls), filing.claimsMade)
+	}
+}
+
+// Matrix (4) — the custodian mint: 201, items in the backlog entry lane with
+// the provenance backlink labels, the AGENT principal stamped (D4 provenance),
+// the ledger claimed with (thread, triggering message, agent, run) and the
+// minted ids recorded (D2).
+func TestThreadWorkItemsAgentCustodianMints(t *testing.T) {
+	teamID, threadID, mid := uuid.New(), uuid.New(), uuid.New()
+	threads := &fakeThreadReader{thread: liveThread("proj-ok", teamID, threadID)}
+	writer := &recordingThreadTicketer{}
+	filing := &fakeThreadFilingStore{custodian: true}
+	h := testAgentFilingServer(t, teamID, threads, writer, nil, filing, true)
+
+	body := fmt.Sprintf(`{"tickets":[{"title":"Track the flake","sourceMessageIds":["%s"]}]}`, mid)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, postThreadWorkItems("proj-ok", threadID.String(), body, agentToken))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("custodian mint: got %d, want 201 (body %s)", rec.Code, rec.Body.String())
+	}
+	var resp threadResp
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.Status != "created" || resp.Count != 1 {
+		t.Fatalf("unexpected envelope: %+v", resp)
+	}
+	if resp.Created[0].State != "backlog" {
+		t.Fatalf("agent-filed item state = %q, want backlog (entry lane, no auto-dispatch)", resp.Created[0].State)
+	}
+	if len(writer.calls) != 1 {
+		t.Fatalf("want 1 create, got %d", len(writer.calls))
+	}
+	call := writer.calls[0]
+	if call.Principal != "agent:builder" {
+		t.Fatalf("mint must be stamped with the agent principal, got %q", call.Principal)
+	}
+	wantLabels := []string{"ksquad.discussion.thread=" + threadID.String(), "ksquad.discussion.message=" + mid.String()}
+	if len(call.Labels) != len(wantLabels) {
+		t.Fatalf("provenance labels: got %v want %v", call.Labels, wantLabels)
+	}
+	for i, l := range wantLabels {
+		if call.Labels[i] != l {
+			t.Fatalf("provenance labels: got %v want %v", call.Labels, wantLabels)
+		}
+	}
+	if filing.gotClaim[0] != threadID || filing.gotClaim[1] != mid {
+		t.Fatalf("ledger claim keyed wrong: %v", filing.gotClaim)
+	}
+	if filing.gotAgent != "agent:builder" || filing.gotRun != "run-42" {
+		t.Fatalf("ledger provenance wrong: agent %q run %q", filing.gotAgent, filing.gotRun)
+	}
+	if len(filing.records) != 1 || len(filing.records[0]) != 1 || filing.records[0][0] != "wi-1" {
+		t.Fatalf("ledger must record the minted id set, got %v", filing.records)
+	}
+}
+
+// Matrix (5) — D2 convergence: an identical replay answers 200 with the stored
+// set and mints NOTHING new; the set stays one.
+func TestThreadWorkItemsAgentFilingReplayConverges(t *testing.T) {
+	teamID, threadID, mid := uuid.New(), uuid.New(), uuid.New()
+	threads := &fakeThreadReader{thread: liveThread("proj-ok", teamID, threadID)}
+	writer := &recordingThreadTicketer{}
+	filing := &fakeThreadFilingStore{custodian: true}
+	h := testAgentFilingServer(t, teamID, threads, writer, nil, filing, true)
+
+	body := fmt.Sprintf(`{"tickets":[{"title":"Track the flake","sourceMessageIds":["%s"]}]}`, mid)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, postThreadWorkItems("proj-ok", threadID.String(), body, agentToken))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("first filing: got %d, want 201 (body %s)", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, postThreadWorkItems("proj-ok", threadID.String(), body, agentToken))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("replay: got %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	var replay threadFilingResp
+	if err := json.Unmarshal(rec.Body.Bytes(), &replay); err != nil {
+		t.Fatalf("decode replay: %v", err)
+	}
+	if replay.Status != "filed" || replay.Count != 1 || len(replay.WorkItemIDs) != 1 || replay.WorkItemIDs[0] != "wi-1" {
+		t.Fatalf("replay must return the stored set: %+v", replay)
+	}
+	if len(writer.calls) != 1 || filing.claimsMade != 1 {
+		t.Fatalf("replay must mint/claim nothing new: %d creates, %d claims", len(writer.calls), filing.claimsMade)
+	}
+}
+
+// Matrix (6) — D2 key derivation: an agent batch citing NO sourceMessageIds
+// cannot derive a ledger key ⇒ 400, nothing minted.
+func TestThreadWorkItemsAgentFilingRequiresTriggerMessage(t *testing.T) {
+	teamID, threadID := uuid.New(), uuid.New()
+	threads := &fakeThreadReader{thread: liveThread("proj-ok", teamID, threadID)}
+	writer := &recordingThreadTicketer{}
+	filing := &fakeThreadFilingStore{custodian: true}
+	h := testAgentFilingServer(t, teamID, threads, writer, nil, filing, true)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, postThreadWorkItems("proj-ok", threadID.String(), `{"tickets":[{"title":"x"}]}`, agentToken))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("triggerless agent batch: got %d, want 400 (body %s)", rec.Code, rec.Body.String())
+	}
+	if len(writer.calls) != 0 || filing.claimsMade != 0 {
+		t.Fatalf("triggerless batch must mint/claim nothing: %d creates, %d claims", len(writer.calls), filing.claimsMade)
+	}
+}
+
+// Matrix (7) — an in-flight foreign claim (row claimed, set not yet stamped)
+// answers a retryable 409, never a second mint.
+func TestThreadWorkItemsAgentFilingInFlightConflict(t *testing.T) {
+	teamID, threadID, mid := uuid.New(), uuid.New(), uuid.New()
+	threads := &fakeThreadReader{thread: liveThread("proj-ok", teamID, threadID)}
+	writer := &recordingThreadTicketer{}
+	// Pre-arm the ledger: another run already claimed this (thread, message)
+	// and its mint has not stamped the ids yet.
+	filing := &fakeThreadFilingStore{custodian: true, claims: map[string]bool{filingKey(threadID, mid): true}}
+	h := testAgentFilingServer(t, teamID, threads, writer, nil, filing, true)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, postThreadWorkItems("proj-ok", threadID.String(), fmt.Sprintf(`{"tickets":[{"title":"x","sourceMessageIds":["%s"]}]}`, mid), agentToken))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("in-flight claim: got %d, want 409 (body %s)", rec.Code, rec.Body.String())
+	}
+	if len(writer.calls) != 0 {
+		t.Fatalf("in-flight claim must mint nothing, got %d creates", len(writer.calls))
+	}
+}
+
+// The human path is byte-identical with the lane fully on: alice still gets
+// her 201 with the same envelope, and no ledger row is claimed (the ledger is
+// agent-lane-only).
+func TestThreadWorkItemsHumanUnaffectedWithLaneOn(t *testing.T) {
+	teamID, threadID := uuid.New(), uuid.New()
+	threads := &fakeThreadReader{thread: liveThread("proj-ok", teamID, threadID)}
+	writer := &recordingThreadTicketer{}
+	filing := &fakeThreadFilingStore{custodian: true}
+	h := testAgentFilingServer(t, teamID, threads, writer, nil, filing, true)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, postThreadWorkItems("proj-ok", threadID.String(), `{"tickets":[{"title":"x"}]}`, devToken))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("human mint with lane on: got %d, want 201 (body %s)", rec.Code, rec.Body.String())
+	}
+	var resp threadResp
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.Status != "created" || resp.Count != 1 {
+		t.Fatalf("human envelope changed: %+v", resp)
+	}
+	if writer.calls[0].Principal != "user:alice" {
+		t.Fatalf("human principal must stay stamped, got %q", writer.calls[0].Principal)
+	}
+	if filing.claimsMade != 0 {
+		t.Fatalf("the filing ledger is agent-lane-only, saw %d claims", filing.claimsMade)
+	}
+}
