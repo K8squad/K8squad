@@ -215,6 +215,23 @@ controlPlane.apiserver.secureCookies:
                    terminated at it (http listener, https disabled); otherwise
                    emit nothing so the apiserver keeps its secure default.
 */}}
+{{/*
+Agent ticket-filing from discussion threads (ADR-0038 S1, ISI-8712 / parent
+ISI-8708). DEGRADE-BY-DEFAULT: renders KSQUAD_DISCUSSION_AGENT_FILING=1 ONLY
+when controlPlane.apiserver.discussion.agentFiling.enabled=true — the D5 dark
+default is OFF. Unset keeps the apiserver's in-code default false, so agent
+principals keep the human-only 403 and nothing ships enabled-by-default.
+*/}}
+{{- define "k8squad.discussionAgentFilingEnv" -}}
+{{- $api := .Values.controlPlane.apiserver | default dict -}}
+{{- $disc := $api.discussion | default dict -}}
+{{- $filing := $disc.agentFiling | default dict -}}
+{{- if $filing.enabled }}
+- name: KSQUAD_DISCUSSION_AGENT_FILING
+  value: "1"
+{{- end }}
+{{- end }}
+
 {{- define "k8squad.secureCookiesEnv" -}}
 {{- $api := .Values.controlPlane.apiserver | default dict -}}
 {{- $sc := $api.secureCookies | toString -}}
