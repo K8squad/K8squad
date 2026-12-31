@@ -2198,6 +2198,21 @@ func main() {
 	if apiserverNS == "" {
 		apiserverNS = teamctrl.DefaultApiserverNamespace
 	}
+	// ISI-8701 (ISI-8700/ISI-8697): per-team finalize-export S3 credential
+	// Secret provisioning. The ISI-8621 snapshot-export writer Job EnvFroms
+	// <KSQUAD_FINALIZE_EXPORT_S3_SECRET> from the squad namespace, so every
+	// team namespace must carry it — not just the ProxOps-seeded pair. Nil
+	// unless the finalize-export env contract is fully specified (dark
+	// default); the team reconciler provisions and self-heals it per team.
+	finalizeExportS3 := teamctrl.FinalizeExportS3FromEnv(os.Getenv)
+	if finalizeExportS3 != nil {
+		ctrl.Log.Info("finalize-export S3 credential Secret provisioning on", "secret", finalizeExportS3.Name)
+	} else if v := strings.TrimSpace(os.Getenv("KSQUAD_FINALIZE_EXPORT_ENABLED")); v != "" && v != "false" && v != "0" {
+		// Enabled with an incomplete S3 contract: surface it now — the writer
+		// Job's dead EnvFrom would otherwise only fail deep inside a run's
+		// finalize window.
+		ctrl.Log.Info("finalize-export enabled without a complete S3 credential contract (KSQUAD_FINALIZE_EXPORT_S3_SECRET + both keys); per-team Secret provisioning stays off")
+	}
 	if err := (&teamctrl.Reconciler{
 		ApiserverNamespace:      apiserverNS,
 		ApiserverServiceAccount: apiserverSA,
@@ -2212,6 +2227,8 @@ func main() {
 		// egress hole to the gateway; parsed from the same env the chart
 		// stamps on every workload (nil when telemetry is not configured).
 		TelemetryTarget: teamctrl.TelemetryTargetFromEndpoint(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")),
+		// ISI-8701: per-team finalize-export S3 credential Secret (nil = dark).
+		FinalizeExportS3: finalizeExportS3,
 	}).SetupWithManager(mgr); err != nil {
 		ctrl.Log.Error(err, "unable to set up Team reconciler")
 		os.Exit(1)

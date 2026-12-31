@@ -264,8 +264,9 @@ when unset. The Secret is created out-of-band (never inlined in values), e.g.:
        k8squad.buildReaderPodEnv idiom. Dark by default: with finalizeExport.enabled=false (the
        default) NOTHING renders and the reconciler is inert. exportImage falls back to the
        chart-resolved ksquad-snapshot-export image (same registry/tag conventions as every other
-       component); the S3 endpoint + credential Secret (kagent-rustfs-credentials per the ISI-8668
-       contract) and the optional default writer-Job namespace ride from values. */ -}}
+       component); the S3 endpoint, the per-team credential Secret contract (s3SecretName + the s3
+       pair the team reconciler distributes into every squad namespace — ISI-8701)
+       and the optional default writer-Job namespace ride from values. */ -}}
 {{- $fe := .Values.controlPlane.operator.finalizeExport | default dict -}}
 {{- if $fe.enabled -}}
 {{- $img := $fe.exportImage | default (include "k8squad.image" (dict "root" . "component" "snapshot-export")) -}}
@@ -279,6 +280,14 @@ when unset. The Secret is created out-of-band (never inlined in values), e.g.:
 {{- end }}
 {{- with $fe.s3SecretName }}
 - name: KSQUAD_FINALIZE_EXPORT_S3_SECRET
+  value: {{ . | quote }}
+{{- end }}
+{{- with $fe.s3AccessKeyId }}
+- name: KSQUAD_FINALIZE_EXPORT_S3_ACCESS_KEY_ID
+  value: {{ . | quote }}
+{{- end }}
+{{- with $fe.s3SecretAccessKey }}
+- name: KSQUAD_FINALIZE_EXPORT_S3_SECRET_ACCESS_KEY
   value: {{ . | quote }}
 {{- end }}
 {{- with $fe.namespace }}

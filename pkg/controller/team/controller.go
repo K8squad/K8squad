@@ -204,6 +204,14 @@ type Reconciler struct {
 	// telemetry-egress companion out of the scaffold (the stdout-export
 	// posture needs no hole). Exactly one of Namespace/IP is set.
 	TelemetryTarget *TelemetryTarget
+
+	// FinalizeExportS3, when set, provisions the per-team finalize-export S3
+	// credential Secret (ISI-8701/ISI-8700): the ISI-8621 snapshot-export
+	// writer Job EnvFroms it from the squad namespace, so EVERY team must
+	// carry it — not just the ones an operator seeded by hand. Nil keeps the
+	// companion out of the scaffold (finalize-export dark / contract
+	// incomplete), exactly like TelemetryTarget.
+	FinalizeExportS3 *FinalizeExportS3Secret
 }
 
 // TelemetryTarget is the parsed egress destination for the OTLP gateway: an
@@ -260,6 +268,7 @@ func TelemetryTargetFromEndpoint(endpoint string) *TelemetryTarget {
 //+kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch
 //+kubebuilder:rbac:groups=ksquad.io,resources=mcpservers,verbs=get;list;watch;create;update;patch
 //+kubebuilder:rbac:groups=ksquad.io,resources=mcpservers/status,verbs=get;update;patch
+//+kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update;patch
 //+kubebuilder:rbac:groups=ksquad.io,resources=agents,verbs=get;list;watch
 //+kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 
@@ -374,6 +383,74 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	return ctrl.Result{}, nil
 }
 
+// FinalizeExportS3Secret is the per-team finalize-export S3 credential
+// contract (ISI-8701): an Opaque Secret named Name in the squad namespace
+// carrying the AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY keys the
+// snapshot-export writer Job EnvFroms (internal/buildbrowser/exportjob).
+// The pair is the well-known no-IAM RustFS root credential — read-only is
+// route-enforced at the VIP proxy (ISI-8697) — carried from operator
+// config, never coded here.
+type FinalizeExportS3Secret struct {
+	Name            string
+	AccessKeyID     string
+	SecretAccessKey string
+}
+
+// FinalizeExportS3FromEnv projects the operator env onto the per-team
+// finalize-export S3 credential Secret (ISI-8701). The contract must be
+// FULLY specified — feature flag, Secret name and both credential keys —
+// or the answer is nil: a half-provisioned Secret (present but unusable)
+// is worse than none, because the writer Job fails the same way either
+// way while a nil spec keeps the scaffold untouched.
+func FinalizeExportS3FromEnv(getenv func(string) string) *FinalizeExportS3Secret {
+	if v := strings.TrimSpace(getenv("KSQUAD_FINALIZE_EXPORT_ENABLED")); v == "" || v == "false" || v == "0" {
+		return nil
+	}
+	spec := &FinalizeExportS3Secret{
+		Name:            strings.TrimSpace(getenv("KSQUAD_FINALIZE_EXPORT_S3_SECRET")),
+		AccessKeyID:     strings.TrimSpace(getenv("KSQUAD_FINALIZE_EXPORT_S3_ACCESS_KEY_ID")),
+		SecretAccessKey: strings.TrimSpace(getenv("KSQUAD_FINALIZE_EXPORT_S3_SECRET_ACCESS_KEY")),
+	}
+	if spec.Name == "" || spec.AccessKeyID == "" || spec.SecretAccessKey == "" {
+		return nil
+	}
+	return spec
+}
+
+// finalizeExportS3Secret builds the per-team finalize-export S3 credential
+// Secret (ISI-8701). stringData keeps the payload plain in the operator —
+// the API server does the base64 — and mergePayload restores drifted keys
+// on reconcile, so the Secret self-heals exactly like the rest of the
+// scaffold.
+func finalizeExportS3Secret(ns string, teamObj *api.Team, spec *FinalizeExportS3Secret) *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: ns,
+			Name:      spec.Name,
+			Labels:    managedLabels(teamObj),
+		},
+		Type: corev1.SecretTypeOpaque,
+		StringData: map[string]string{
+			"AWS_ACCESS_KEY_ID":     spec.AccessKeyID,
+			"AWS_SECRET_ACCESS_KEY": spec.SecretAccessKey,
+		},
+	}
+}
+
+// foldedSecretData returns the Secret's effective data — Data overlaid by
+// StringData, the API server's own precedence — so a desired built with
+// StringData and an existing stored as Data compare on the same plane.
+func foldedSecretData(s *corev1.Secret) map[string][]byte {
+	out := make(map[string][]byte, len(s.Data)+len(s.StringData))
+	for k, v := range s.Data {
+		out[k] = v
+	}
+	for k, v := range s.StringData {
+		out[k] = []byte(v)
+	}
+	return out
+}
+
 // resolveNamespace returns the Team's squad namespace, deriving and recording
 // it on first resolution and reading it back from status.namespace afterwards
 // (AC1: rename-safe). It fail-closes on a reserved namespace (AC7).
@@ -451,6 +528,16 @@ func (r *Reconciler) provision(ctx context.Context, teamObj *api.Team, nsName st
 	// egressProxyTargets), mirroring the byo-model companion above.
 	if proxy := egressProxyNetworkPolicy(nsName, teamObj, r.egressProxyTargets(ctx, teamObj)); proxy != nil {
 		objects = append(objects, proxy)
+	}
+	// ISI-8701 (ISI-8700/ISI-8697): the finalize-export S3 credential
+	// companion. The ISI-8621 snapshot-export writer Job EnvFroms the
+	// <FinalizeExportS3.Name> Secret from the squad namespace, so it must
+	// exist for EVERY team — not just the two ProxOps-seeded ones. Nil spec
+	// ⇒ no companion (dark default); ensureOwned makes it idempotent and
+	// self-healing, so existing teams are backfilled on their next reconcile
+	// and drifted credentials are restored.
+	if r.FinalizeExportS3 != nil {
+		objects = append(objects, finalizeExportS3Secret(nsName, teamObj, r.FinalizeExportS3))
 	}
 	for _, obj := range objects {
 		if err := ensureOwned(ctx, r.Client, obj, ns.UID); err != nil {
@@ -1547,6 +1634,20 @@ func mergePayload(existing, desired client.Object) bool {
 		d := desired.(*corev1.ResourceQuota)
 		if !apiequality.Semantic.DeepEqual(e.Spec, d.Spec) {
 			e.Spec = d.Spec
+			drifted = true
+		}
+	case *corev1.Secret:
+		d := desired.(*corev1.Secret)
+		// Fold both sides to one data view: the API server folds StringData
+		// into Data on write, so an existing carries Data while a freshly
+		// built desired carries StringData — comparing the folded forms keeps
+		// drift detection exact across that asymmetry. Replace (not merge)
+		// semantics on purpose: EnvFrom projects the WHOLE Secret, so a
+		// foreign key injected here would become an env var in the writer pod.
+		want := foldedSecretData(d)
+		if !apiequality.Semantic.DeepEqual(foldedSecretData(e), want) {
+			e.Data = want
+			e.StringData = nil
 			drifted = true
 		}
 	case *corev1.LimitRange:
