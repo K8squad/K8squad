@@ -214,18 +214,23 @@ func TestApiserverClusterRoleLeastPrivilege(t *testing.T) {
 	got := clusterRoleRulesByName(t, string(chartYAML), "apiserver")
 
 	want := []rbacv1.PolicyRule{
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"teams"}, Verbs: []string{"get", "list", "create", "update"}},
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"agents"}, Verbs: []string{"get", "list", "create", "update"}},
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"projects"}, Verbs: []string{"get", "list", "create", "update"}},
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"skills"}, Verbs: []string{"get", "list", "create", "update"}},
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"roles"}, Verbs: []string{"get", "list", "create", "update"}},
+		// ISI-8720: `watch` is required on every ksquad.io resource because the
+		// apiserver runs a shared informer cache (NewCacheReader, ksquadv1 scheme)
+		// for the fleet read models. A controller-runtime informer needs list+watch
+		// to mark HasSynced; without watch the cache never syncs and WaitForCacheSync
+		// blocks — manifesting as the project-creation form spinning forever.
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"teams"}, Verbs: []string{"get", "list", "watch", "create", "update"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"agents"}, Verbs: []string{"get", "list", "watch", "create", "update"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"projects"}, Verbs: []string{"get", "list", "watch", "create", "update"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"skills"}, Verbs: []string{"get", "list", "watch", "create", "update"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"roles"}, Verbs: []string{"get", "list", "watch", "create", "update"}},
 		// modelconfigs moved OFF this ClusterRole (ISI-7354): the org-default
 		// singleton write/read is a namespaced Role in the release namespace —
 		// see TestApiserverModelConfigRoleLeastPrivilege below. A cluster-scoped
 		// grant let one install's apiserver mutate another install's default.
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"agentruntimes", "runs"}, Verbs: []string{"get", "list"}},
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"egresspolicies"}, Verbs: []string{"get", "list"}},
-		{APIGroups: []string{"ksquad.io"}, Resources: []string{"otelconfigs"}, Verbs: []string{"get", "list", "create", "update"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"agentruntimes", "runs"}, Verbs: []string{"get", "list", "watch"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"egresspolicies"}, Verbs: []string{"get", "list", "watch"}},
+		{APIGroups: []string{"ksquad.io"}, Resources: []string{"otelconfigs"}, Verbs: []string{"get", "list", "watch", "create", "update"}},
 		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list", "create", "delete"}},
 		{APIGroups: []string{""}, Resources: []string{"services"}, Verbs: []string{"get", "list", "create", "delete"}},
 		// persistentvolumeclaims get (ISI-5685): the reader-spec resolver GETs the

@@ -183,22 +183,24 @@ subjects:
   name: ksquad-scm-webhook
   namespace: {{ $ns }}
 ---
-# apiserver compose write surface (ISI-3546 / ISI-3198). The 8.5 compose
-# endpoints (POST/PUT /api/{teams,projects,agents,roles,skills}) apply
-# user-authored CRs through the apiserver's OWN controller-runtime client, which
-# runs as the ksquad-apiserver ServiceAccount. In-app authz (contributor tier +
-# team-namespace scoping, ADR-039) is the real user boundary; the SA is the
-# trusted write proxy, so it needs cluster-wide access to the compose kinds
+# apiserver compose write surface (ISI-3546 / ISI-3198) + cached read models.
+# The 8.5 compose endpoints (POST/PUT /api/{teams,projects,agents,roles,skills})
+# apply user-authored CRs through the apiserver's OWN controller-runtime client,
+# which runs as the ksquad-apiserver ServiceAccount. In-app authz (contributor
+# tier + team-namespace scoping, ADR-039) is the real user boundary; the SA is
+# the trusted write proxy, so it needs cluster-wide access to the compose kinds
 # (Team namespaces are provisioned dynamically). Without this the client
-# authenticates but every apply 403s at the kube API — the route logs "write
-# surface ready" yet writes fail, the true blocker behind ISI-3544 ("can't add
-# an agent"). Least-privilege, mirrored to the DIRECT (uncached) client the
-# compose path actually uses (internal/apiserver/cache.go NewCRDApplier →
-# client.New): get+create+update on every compose kind (upsert = Get-then-
-# Create-or-Update, composecrd.go:305/321/334); list ONLY on teams, to resolve
-# the target Team namespace (CRDApplier.List over TeamList, composecrd.go:278).
-# No watch (direct client, no informers), no patch (never called), no delete
-# (compose never deletes); status is owned by the operator, not this write path.
+# authenticates but every apply 403s at the kube API.
+# The apiserver ALSO runs a shared informer cache (internal/apiserver/cache.go
+# NewCacheReader → controller-runtime cache.New with ksquadv1 scheme) for the
+# fleet read models (overview, org, fleetlist). A controller-runtime informer
+# needs list+watch together: list seeds the cache, watch keeps it live. Without
+# `watch` the informer never marks HasSynced → WaitForCacheSync blocks → the
+# project-creation form spins forever (ISI-8720 RC, observed live 2026-12-31:
+# "projects.ksquad.io is forbidden: … cannot watch resource 'projects'").
+# `watch` is added to every ksquad.io resource backed by the informer cache.
+# No patch (never called), no delete (compose never deletes); status is owned
+# by the operator, not this write path.
 # Kept in lockstep by TestApiserverClusterRoleLeastPrivilege in rbac_lockstep_test.go.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -209,13 +211,13 @@ metadata:
 rules:
 - apiGroups: [ksquad.io]
   resources: [teams]
-  verbs: [get, list, create, update]
+  verbs: [get, list, watch, create, update]
 - apiGroups: [ksquad.io]
   resources: [agents]
-  verbs: [get, list, create, update]
+  verbs: [get, list, watch, create, update]
 - apiGroups: [ksquad.io]
   resources: [projects]
-  verbs: [get, list, create, update]
+  verbs: [get, list, watch, create, update]
 # skills carries `list` (ISI-3963): besides the compose write path (get+create+
 # update), the fleet-aware skill list read model (internal/apiserver/fleetlist.go
 # Skills()) Lists Skills through the shared informer cache. As with roles/runs,
@@ -223,7 +225,7 @@ rules:
 # and GET /api/squad/skills fails.
 - apiGroups: [ksquad.io]
   resources: [skills]
-  verbs: [get, list, create, update]
+  verbs: [get, list, watch, create, update]
 # roles carries `list` (ISI-3932): besides the compose write path (get+create+
 # update), the Agents org read model (internal/apiserver/org.go load()) Lists
 # Roles through the shared informer cache to paint each Agent's Role badge —
@@ -231,7 +233,7 @@ rules:
 # list read model (fleetlist.go Roles(), ISI-3963) also relies on this `list`.
 - apiGroups: [ksquad.io]
   resources: [roles]
-  verbs: [get, list, create, update]
+  verbs: [get, list, watch, create, update]
 # modelconfigs (ISI-4890, ISI-7354): REMOVED from this ClusterRole. The
 # org-default singleton write/read is a NAMESPACED Role in {{ $ns }} below
 # ({{ include "k8squad.fullname" . }}-apiserver-modelconfig): the singleton lives
@@ -250,15 +252,16 @@ rules:
 # create/update/patch/delete: the operator owns these CRs, the apiserver reads.
 - apiGroups: [ksquad.io]
   resources: [agentruntimes, runs]
-  verbs: [get, list]
+  verbs: [get, list, watch]
 # egresspolicies is READ-ONLY (ISI-3891): the E3-S2 credential-test BYO
 # probe guard (pkg/probeegress) lists EgressPolicies in the caller's squad
 # namespace and follows Project egressPolicyRefs to decide whether the
-# apiserver may dial a caller-chosen endpoint. No watch/patch/delete: the
-# probe never writes egress declarations.
+# apiserver may dial a caller-chosen endpoint. `watch` is included because the
+# shared informer cache (NewCacheReader, ksquadv1 scheme) covers all ksquad.io
+# kinds — without watch the cache informer cannot start (ISI-8720).
 - apiGroups: [ksquad.io]
   resources: [egresspolicies]
-  verbs: [get, list]
+  verbs: [get, list, watch]
 # otelconfigs is READ+WRITE (ISI-3916 read half, ISI-3954 write half): the Story A
 # OTelConfig read model (internal/apiserver/otelconfig.go ClientOTelConfigSource,
 # wired in cmd/apiserver/main.go over NewCacheReader) Lists the cluster-scoped
@@ -274,7 +277,7 @@ rules:
 # above is the operator's, not this SA's).
 - apiGroups: [ksquad.io]
   resources: [otelconfigs]
-  verbs: [get, list, create, update]
+  verbs: [get, list, watch, create, update]
 # pods + services (ISI-4079, S4a-wire): the apiserver's reader-pod launcher
 # (internal/buildbrowser/readerpod KubeLauncher, wired in cmd/apiserver when
 # buildReaderPod.enabled) creates/deletes short-lived READ-ONLY reader pods and
