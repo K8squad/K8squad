@@ -1,0 +1,57 @@
+# Seeded Skill preset: bmad (ISI-8721, parent ISI-8719).
+#
+# The BMAD method skill — category "default", attached to every Role
+# in the product's documented squad wiring (examples/bmad-team/03-skills.yaml +
+# 05-roles.yaml: every role gets bmad + task-io).
+#
+# Body and permissions are VERBATIM from the canonical skill catalog
+# (K8squad/k8squad-skills, skills/bmad/ @ commit 901f2a385201dfe679b7ed9bb01b1ad4640a6dac): body = the
+# catalog entry's README.md, envelope = its skill.yaml (bmad ships inline in the catalog itself —
+# self-contained, no fetch).
+# This preset does NOT invent content — the issue forbids arbitrary skill
+# bodies; every byte of the body traces to the catalog commit above.
+#
+# Sourcing is INLINE with the git pin recorded in this comment because the
+# operator does not yet deliver git-sourced skill bodies to runs (phase S-D
+# unimplemented — a git-sourced skill mounts an empty SKILL.md), while
+# inline bodies ARE projected (pkg/capability EnsureSkillConfigMaps). This
+# is the same inline-while-catalog-settles pattern examples/bmad-team/
+# 03-skills.yaml documents for task-io; re-point source.type to git +
+# repoRef/ref/path when S-D lands.
+#
+# This file is the DOCUMENTED preset source (config/skills/); the operator
+# ships a byte-identical copy at pkg/controller/team/skillpresets/ because
+# go:embed cannot reach above the package dir — TestSkillPresetsMatchConfig-
+# Skills fails the build if the two copies drift (same single-source
+# coupling as config/roles/ <-> rolepresets/, ADR-0033 D1).
+#
+# Namespace is intentionally unset: the team controller stamps the Team's
+# own namespace at seed time, where Roles' defaultSkills refs resolve.
+---
+apiVersion: ksquad.io/v1alpha1
+kind: Skill
+metadata:
+  name: bmad
+  labels:
+    ksquad.io/skill-preset: bmad
+spec:
+  source:
+    type: inline
+    inline: |
+      # BMAD Method
+
+      The Breakthrough Method of Agile AI-Driven Development (BMAD) structures
+      squad work into phases with explicit handoffs:
+
+      1. Analysis   — Brainstormer explores the problem space; domain research.
+      2. Product    — Product Manager writes the PRD from validated needs.
+      3. Solutioning— Architect turns the PRD into architecture decisions.
+      4. Stories    — requirements decompose into epics and stories.
+      5. Delivery   — Coder implements; Code Reviewer and Test Architect gate.
+      6. Operate    — DevOps and Observability Engineer ship and watch it run.
+
+      Principles: user journeys drive technical decisions; prefer boring,
+      proven technology; every decision ties to business value; verify before
+      claiming done; hand work off with enough context to start without asking.
+  permissions:
+    - workflow:bmad

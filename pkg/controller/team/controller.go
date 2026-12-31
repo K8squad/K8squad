@@ -159,6 +159,15 @@ const (
 	// resolve against. Sits alongside NamespaceReady: the scaffold namespace
 	// and the preset seed are separate targets with separate failure modes.
 	condRolePresetsReady = "RolePresetsReady"
+	// condSkillPresetsReady reports the preset Skill CRs (bmad, github,
+	// task-io — the catalog-backed default skill set) asserted into the
+	// Team's OWN namespace (ISI-8721, parent ISI-8719): the product
+	// otherwise ships ZERO default Skills, which leaves the console skill
+	// list empty for every new user (the live onboarding report behind
+	// ISI-8719) and the starter Roles' defaultSkills refs dangling. Sits
+	// alongside RolePresetsReady for the same reason — separate targets,
+	// separate failure modes.
+	condSkillPresetsReady = "SkillPresetsReady"
 )
 
 // Clock returns the timestamp stamped onto condition transitions. It is a
@@ -263,6 +272,7 @@ func TelemetryTargetFromEndpoint(endpoint string) *TelemetryTarget {
 //+kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update;patch
 //+kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update;patch
 //+kubebuilder:rbac:groups=ksquad.io,resources=roles,verbs=get;list;watch;create;update;patch
+//+kubebuilder:rbac:groups=ksquad.io,resources=skills,verbs=get;list;watch;create;update;patch
 //+kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
 //+kubebuilder:rbac:groups="",resources=resourcequotas;limitranges,verbs=get;list;watch;create;update;patch
 //+kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch
@@ -371,6 +381,29 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		presetMsg = fmt.Sprintf("team namespace %s is reserved; preset seed skipped by policy", teamObj.Namespace)
 	}
 	if r.setCondition(&teamObj, condRolePresetsReady, metav1.ConditionTrue, presetReason, presetMsg) {
+		changed = true
+	}
+
+	// ISI-8721 (parent ISI-8719): seed the preset Skill CRs into the Team's
+	// OWN namespace with the same SSA re-assert discipline as the role
+	// presets above — the product otherwise ships ZERO default Skills (the
+	// onboarding gap hit live: empty console skill list for a new user,
+	// role-implementer's defaultSkills → github dangling).
+	skillReason := "SkillPresetsSeeded"
+	skillMsg := fmt.Sprintf("preset Skill CRs asserted into team namespace %s (SSA field owner %s)", teamObj.Namespace, SkillPresetFieldManager)
+	skillSeeded, err := r.ensureSkillPresets(ctx, &teamObj)
+	if err != nil {
+		r.setCondition(&teamObj, condSkillPresetsReady, metav1.ConditionFalse, "SkillPresetsSeedFailed", err.Error())
+		if uerr := r.Status().Update(ctx, &teamObj); uerr != nil {
+			log.Error(uerr, "record SkillPresetsReady=False", "condition", condSkillPresetsReady)
+		}
+		return ctrl.Result{}, fmt.Errorf("seed skill presets: %w", err)
+	}
+	if !skillSeeded {
+		skillReason = "SkillPresetsSkipped"
+		skillMsg = fmt.Sprintf("team namespace %s is reserved; preset skill seed skipped by policy", teamObj.Namespace)
+	}
+	if r.setCondition(&teamObj, condSkillPresetsReady, metav1.ConditionTrue, skillReason, skillMsg) {
 		changed = true
 	}
 	if changed || teamObj.Status.ObservedGeneration != teamObj.Generation {
