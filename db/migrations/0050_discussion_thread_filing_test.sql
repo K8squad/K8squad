@@ -36,8 +36,12 @@ BEGIN
     INSERT INTO discussion.thread_filing (thread_id, message_id, filed_by_agent, filed_by_run)
     VALUES ('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'ic-one', 'run-1');
 
+    -- The racing claim replays the mint's own write: INSERT ... ON CONFLICT DO
+    -- NOTHING (the convergence backstop the apiserver relies on). A bare INSERT
+    -- would trip thread_filing_pkey; the no-op is the point.
     INSERT INTO discussion.thread_filing (thread_id, message_id, filed_by_agent, filed_by_run)
-    VALUES ('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'ic-two', 'run-2');
+    VALUES ('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'ic-two', 'run-2')
+    ON CONFLICT (thread_id, message_id) DO NOTHING;
 
     SELECT count(*) INTO cnt FROM discussion.thread_filing
      WHERE thread_id = '11111111-1111-1111-1111-111111111111';
