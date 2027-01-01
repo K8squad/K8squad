@@ -666,8 +666,13 @@ func main() {
 		// model reaches into the auth DB; wired only when the cluster client is up
 		// (a cluster-less dev run has no compose surface to rebind from).
 		rebinder := auth.NewTenancyRebinder(auth.NewPostgresUserStore(db), auth.NewPostgresSessionStore(db))
-		composeCRD = apiserver.NewComposeService(applier, memberships, coordAuditWriter(db)).WithAdminRebinder(rebinder)
-		log.Printf("ksquad-apiserver: CRD-apply write surface ready (8.5 compose endpoints; first-team-create tenancy rebind on)")
+		// ISI-8719/ISI-3955: the SAME membership store that resolves the write-tier gate
+		// also grants the creator maintainer on a freshly created Project, closing the
+		// project-create chicken-and-egg (a non-admin can now author their first Project).
+		composeCRD = apiserver.NewComposeService(applier, memberships, coordAuditWriter(db)).
+			WithAdminRebinder(rebinder).
+			WithMembershipGranter(memberships)
+		log.Printf("ksquad-apiserver: CRD-apply write surface ready (8.5 compose endpoints; first-team-create tenancy rebind on; project-create membership bootstrap on)")
 	}
 
 	// E1 PR-review-automation config surface (ISI-4763 / ISI-4750): GET (member+)
