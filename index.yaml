@@ -5,14 +5,14 @@ entries:
       k8squad.io/min-crds-version: 0.3.0
     apiVersion: v2
     appVersion: 0.4.1
-    created: "2026-12-31T16:53:42.725110562Z"
+    created: "2027-01-01T08:14:55.41800422Z"
     description: 'K8squad control plane — Kubernetes-native AI agent squad orchestration.
       Installs the control-plane namespace and (when enabled) the control-plane services
       (apiserver, operator, console, memory, scm-webhook, event bus). This chart ships
       NO CRDs: the ksquad.io CRDs are owned by the standalone, independently-versioned
       k8squad-crds chart (config/helm-crds), which must be installed/upgraded first
       (ADR-0002, Option B). '
-    digest: 89b81f98cb5e262596e48bfbcda92c938f0c26a3ab8c1edd915396d09d1f1970
+    digest: 4a7a7f015a232166297eee62ebe81d6550a5160b93a7094e70a906f35abeb592
     home: https://k8squad.io
     icon: https://k8squad.io/img/banner-on-dark.png
     keywords:
@@ -35,7 +35,7 @@ entries:
       k8squad.io/min-crds-version: 0.3.0
     apiVersion: v2
     appVersion: 0.4.0
-    created: "2026-12-31T16:53:42.722996616Z"
+    created: "2027-01-01T08:14:55.416018144Z"
     description: 'K8squad control plane — Kubernetes-native AI agent squad orchestration.
       Installs the control-plane namespace and (when enabled) the control-plane services
       (apiserver, operator, console, memory, scm-webhook, event bus). This chart ships
@@ -65,7 +65,7 @@ entries:
       k8squad.io/min-crds-version: 0.3.0
     apiVersion: v2
     appVersion: 0.3.0
-    created: "2026-12-31T16:53:42.721593862Z"
+    created: "2027-01-01T08:14:55.414581836Z"
     description: 'K8squad control plane — Kubernetes-native AI agent squad orchestration.
       Installs the control-plane namespace and (when enabled) the control-plane services
       (apiserver, operator, console, memory, scm-webhook, event bus). This chart ships
@@ -95,7 +95,7 @@ entries:
       k8squad.io/min-crds-version: 0.2.0
     apiVersion: v2
     appVersion: 0.2.0
-    created: "2026-12-31T16:53:42.719499763Z"
+    created: "2027-01-01T08:14:55.412508414Z"
     description: 'K8squad control plane — Kubernetes-native AI agent squad orchestration.
       Installs the control-plane namespace and (when enabled) the control-plane services
       (apiserver, operator, console, memory, scm-webhook, event bus). This chart ships
@@ -125,7 +125,7 @@ entries:
       k8squad.io/min-crds-version: 0.1.0
     apiVersion: v2
     appVersion: 0.1.0
-    created: "2026-12-31T16:53:42.717841097Z"
+    created: "2027-01-01T08:14:55.411110568Z"
     description: 'K8squad control plane — Kubernetes-native AI agent squad orchestration.
       Installs the control-plane namespace and (when enabled) the control-plane services
       (apiserver, operator, console, memory, scm-webhook, event bus). This chart ships
@@ -154,7 +154,7 @@ entries:
   k8squad-crds:
   - apiVersion: v2
     appVersion: 0.3.0
-    created: "2026-12-31T16:53:42.728243759Z"
+    created: "2027-01-01T08:14:55.421421786Z"
     description: 'K8squad CRD chart — the eleven ksquad.io CustomResourceDefinitions
       (Team, Agent, AgentRuntime, Role, Skill, Project, Run, EgressPolicy, OtelConfig,
       MCPServer, Toolchain), delivered as an independently versioned, upgrade-safe
@@ -162,7 +162,7 @@ entries:
       chart, and upgrade it independently to roll CRD schema changes forward on their
       own cadence. CRDs carry helm.sh/resource-policy: keep, so uninstalling never
       deletes the CRDs or the user''s custom resources. '
-    digest: ae7852acdd3a4ff35e68d57cd0ac6793ffc2bdaa61fc4865c464dbb7dbd85043
+    digest: 8ec426fb1b0ba1f32db95a2ed4665a543f34b2d8e752cbb9117cb0dd04c14f05
     home: https://k8squad.io
     icon: https://k8squad.io/img/banner-on-dark.png
     keywords:
@@ -183,7 +183,7 @@ entries:
     version: 0.3.0
   - apiVersion: v2
     appVersion: 0.2.0
-    created: "2026-12-31T16:53:42.72733722Z"
+    created: "2027-01-01T08:14:55.42028946Z"
     description: 'K8squad CRD chart — the eleven ksquad.io CustomResourceDefinitions
       (Team, Agent, AgentRuntime, Role, Skill, Project, Run, EgressPolicy, OtelConfig,
       MCPServer, Toolchain), delivered as an independently versioned, upgrade-safe
@@ -212,7 +212,7 @@ entries:
     version: 0.2.0
   - apiVersion: v2
     appVersion: 0.1.0
-    created: "2026-12-31T16:53:42.725929646Z"
+    created: "2027-01-01T08:14:55.418806413Z"
     description: 'K8squad CRD chart — the eleven ksquad.io CustomResourceDefinitions
       (Team, Agent, AgentRuntime, Role, Skill, Project, Run, EgressPolicy, OtelConfig,
       MCPServer, Toolchain), delivered as an independently versioned, upgrade-safe
@@ -239,4 +239,4 @@ entries:
     urls:
     - https://charts.k8squad.io/k8squad-crds-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-31T16:53:42.716303168Z"
+generated: "2027-01-01T08:14:55.408735408Z"
