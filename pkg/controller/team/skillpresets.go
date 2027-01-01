@@ -38,7 +38,7 @@ import (
 // (K8squad/k8squad-skills @ 901f2a38) — see each file's provenance comment;
 // nothing here is authored content. The files under skillpresets/ are a
 // byte-identical mirror of config/skills/ — the documented source — because
-// go:embed cannot reach above the package directory;
+// the embed directive cannot reach above the package directory;
 // TestSkillPresetsMatchConfigSkills fails the build if the two copies drift
 // (same single-source coupling as rolepresets/ <-> config/roles/,
 // ADR-0033 D1).
