@@ -76,7 +76,6 @@ rules:
   - egresspolicies
   - modelconfigs
   - otelconfigs
-  - skills
   - toolchains
   verbs:
   - get
@@ -87,6 +86,7 @@ rules:
   resources:
   - mcpservers
   - roles
+  - skills
   verbs:
   - create
   - get

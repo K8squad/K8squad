@@ -1,0 +1,16 @@
+# Seeded Skill presets (ISI-8721, parent ISI-8719) — the default skill
+# catalog the operator asserts into every Team's own namespace: bmad, github,
+# task-io (bodies verbatim from K8squad/k8squad-skills, git-pinned in each
+# file's provenance comment). This directory is the DOCUMENTED preset source;
+# pkg/controller/team/skillpresets/ ships a byte-identical embed copy and
+# TestSkillPresetsMatchConfigSkills fails the build on drift (same coupling
+# as config/roles/ <-> rolepresets/, ADR-0033 D1).
+#
+# Apply manually into the squad/team namespace, e.g.:
+#   kubectl apply -k config/skills/ -n <team-namespace>
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - bmad.yaml
+  - github.yaml
+  - task-io.yaml

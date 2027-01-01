@@ -56,11 +56,12 @@ rules:
   resources: [jobs]
   verbs: [create, delete, get, list, watch]
 - apiGroups: [ksquad.io]
-  # roles left the read-only pack for the write rule below (ADR-0033 D1 /
-  # ISI-7365: the team reconciler seeds the preset Role CRs per Team home
-  # namespace; controller-gen consolidated the identical verb set with
-  # mcpservers — the lockstep test compares grouping, so the chart mirrors).
-  resources: [agentruntimes, agents, egresspolicies, modelconfigs, otelconfigs, skills, toolchains]
+  # roles and skills left the read-only pack for the write rule below
+  # (ADR-0033 D1 / ISI-7365 for roles; ISI-8721 for skills: the team
+  # reconciler seeds the preset Role AND Skill CRs per Team home namespace;
+  # controller-gen consolidated the identical verb set with mcpservers — the
+  # lockstep test compares grouping, so the chart mirrors).
+  resources: [agentruntimes, agents, egresspolicies, modelconfigs, otelconfigs, toolchains]
   verbs: [get, list, watch]
 - apiGroups: [ksquad.io]
   # runs split out of the read-only pack (ISI-4132): the M1.3 intake sweep
@@ -76,10 +77,14 @@ rules:
   # namespace (pkg/controller/team/mcpauthoring.go). roles join the rule
   # (ADR-0033 D1 / ISI-7365): the same reconciler server-side-applies the
   # preset role.ksquad.io CRs (role-boss/implementer/manager/architect) into
-  # each Team's home namespace. controller-gen consolidates resources with
-  # identical verbs into ONE rule, so this mirrors config/rbac/role.yaml
-  # exactly (the rbac lockstep guard test compares the two rule sets).
-  resources: [mcpservers, roles]
+  # each Team's home namespace. skills join too (ISI-8721, parent ISI-8719):
+  # the same reconciler seeds the preset skill.ksquad.io CRs (bmad, github,
+  # task-io) right after the roles — without create/patch/update the seed
+  # 403s and a new user's console skill list stays empty. controller-gen
+  # consolidates resources with identical verbs into ONE rule, so this
+  # mirrors config/rbac/role.yaml exactly (the rbac lockstep guard test
+  # compares the two rule sets).
+  resources: [mcpservers, roles, skills]
   verbs: [create, get, list, patch, update, watch]
 - apiGroups: [ksquad.io]
   resources: [mcpservers/status, otelconfigs/status, projects/status, runs/status, teams/status]

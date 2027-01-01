@@ -1,0 +1,127 @@
+# Seeded Skill preset: github (ISI-8721, parent ISI-8719).
+#
+# The git/PR/issue operations skill, referenced by the SHIPPED
+# role-implementer preset's spec.defaultSkills (the only catalog-backed name
+# among the starter roles' refs — the remaining planning/board/review/code/
+# test refs are flagged in ISI-8721 as a Product decision).
+#
+# Body and permissions are VERBATIM from the canonical skill catalog
+# (K8squad/k8squad-skills, skills/github/ @ commit 901f2a385201dfe679b7ed9bb01b1ad4640a6dac): body = the
+# catalog entry's README.md, envelope = its skill.yaml. requires.toolchains: gh@2.98 comes from the catalog
+# envelope; git@2.45 rides along per the product's documented wiring
+# (examples/bmad-team/03-skills.yaml, ISI-5291/ISI-5288: github without the
+# git toolchain is the recurring "git not installed" defect). Both resolve
+# against the default toolchain catalog (tools.defaultCatalog).
+# This preset does NOT invent content — the issue forbids arbitrary skill
+# bodies; every byte of the body traces to the catalog commit above.
+#
+# Sourcing is INLINE with the git pin recorded in this comment because the
+# operator does not yet deliver git-sourced skill bodies to runs (phase S-D
+# unimplemented — a git-sourced skill mounts an empty SKILL.md), while
+# inline bodies ARE projected (pkg/capability EnsureSkillConfigMaps). This
+# is the same inline-while-catalog-settles pattern examples/bmad-team/
+# 03-skills.yaml documents for task-io; re-point source.type to git +
+# repoRef/ref/path when S-D lands.
+#
+# This file is the DOCUMENTED preset source (config/skills/); the operator
+# ships a byte-identical copy at pkg/controller/team/skillpresets/ because
+# go:embed cannot reach above the package dir — TestSkillPresetsMatchConfig-
+# Skills fails the build if the two copies drift (same single-source
+# coupling as config/roles/ <-> rolepresets/, ADR-0033 D1).
+#
+# Namespace is intentionally unset: the team controller stamps the Team's
+# own namespace at seed time, where Roles' defaultSkills refs resolve.
+---
+apiVersion: ksquad.io/v1alpha1
+kind: Skill
+metadata:
+  name: github
+  labels:
+    ksquad.io/skill-preset: github
+spec:
+  source:
+    type: inline
+    inline: |
+      # `github` Skill
+
+      Remote git / PR / issue operations via the GitHub CLI (`gh`).
+
+      - **Focus:** dev
+      - **Category:** default
+      - **Source:** git — `github.com/K8squad/k8squad-skills` path `skills/github`, pinned to commit `bf3bc86`
+      - **Attach to roles:** Coder, Code Reviewer, DevOps
+      - **Permissions (least-privilege):** `scm:read`, `scm:write`, `pr:write`, `issue:write`
+      - **Toolchains:** `gh@2.98` (ships in the cluster default catalog)
+
+      This skill drives GitHub through the `gh` CLI toolchain — it does **not**
+      require an `MCPServer`. The `gh` binary covers the full scm/pr/issue surface,
+      authenticated by a BYO token env var, so there is no MCP sidecar to run or
+      discover. (Skills that genuinely need a network tool surface reachable only
+      over MCP may still set `mcpToolRefs` — see the repo README capability-plane
+      section — but `github` doesn't.)
+
+      ## Prerequisites (fail-closed)
+
+      This skill resolves against live capability-plane objects — the Run is
+      rejected at admission until they check out:
+
+      1. **The toolchain catalog** is enabled at install time
+         (`--set tools.defaultCatalog.enabled=true`) so `gh@2.98` resolves; an
+         unknown `name@version` rejects the Run at admission. The pack is staged as
+         an init container (§5.3.2); version conflicts across a Run's skills fail
+         closed (§5.3.4).
+      2. **A GitHub token** for `gh` — a BYO read-only/scoped token Secret projected
+         into the Run pod **only as an env var** (`GH_TOKEN` / `GITHUB_TOKEN`), never
+         into any file the runtime reads (ADR-045 D5). Wire it via the agent's
+         credential projection; a missing token leaves `gh` unauthenticated and the
+         skill's write permissions inert.
+
+      The CRD-authorized `permissions` envelope (`scm:*`, `pr:write`, `issue:write`)
+      is set by the operator/admin who registers the skill and is never widened by
+      the fetched skill body (trust boundary D8): a git-sourced body supplies
+      behavior *inside* the envelope, never a new capability.
+
+      ## Install
+
+      ```sh
+      kubectl apply -f skills/github/skill.yaml
+      ```
+
+      ## Wire it
+
+      Grant to every agent under a role (default) or to a single agent:
+
+      ```yaml
+      # Role.spec.defaultSkills[] — granted to all agents of the role
+      defaultSkills:
+        - name: github
+
+      # Agent.spec.skillRefs[] — granted to one agent (overrides role defaults)
+      skillRefs:
+        - name: github
+      ```
+
+      > **Note:** git-sourced. The `ref` is pinned to an immutable **commit SHA**
+      > (never a floating branch, arch §5.3.6) — a force-push to this repo cannot
+      > alter the behavior of an in-flight Run. Each catalog release re-pins the
+      > self-referential `ref` fields to the release merge commit.
+
+      ## Usage instrumentation (free)
+
+      Skill/tool usage is reported automatically — nothing to opt into:
+
+      - OTel spans: `skill.load` and `gen_ai.tool.call` (GenAI semconv:
+        `gen_ai.tool.name`, `gen_ai.tool.call.arguments` = hex sha256 of the args),
+        carrying `ksquad.run.id`, `ksquad.agent.name`, `ksquad.skill.name`,
+        `ksquad.skill.source.sha`.
+      - Prometheus metrics on the operator: `ksquad_skill_loads_total`,
+        `ksquad_tool_calls_total`, `ksquad_tool_usage_pipeline_up`.
+  permissions:
+    - scm:read
+    - scm:write
+    - pr:write
+    - issue:write
+  requires:
+    toolchains:
+      - gh@2.98
+      - git@2.45
