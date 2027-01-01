@@ -29,5 +29,17 @@ export async function POST(
   if (!isProxyableComposeKind(kind)) {
     return Response.json({ error: "unknown compose kind" }, { status: 404 });
   }
-  return proxyJsonWrite(req, `/api/${kind}`, "POST");
+  // Forward the `?team=` act-as-team selector (ISI-5419 / ISI-8719) the same way
+  // the EDIT + DELETE routes do: a fleet admin composing INTO another squad carries
+  // the target team UID on the write so the CR lands in THAT squad's namespace, not
+  // the admin's own (dangling) one. proxyJsonWrite does not auto-forward the query
+  // (it would leak arbitrary params), so thread it explicitly. The apiserver honors
+  // it for admins only (resolved by Team UID); a non-admin's selector is ignored
+  // there. (Project scope for create travels in the body, not the query.)
+  const forwarded = new URLSearchParams();
+  const team = req.nextUrl.searchParams.get("team");
+  if (team) forwarded.set("team", team);
+  const query = forwarded.toString();
+  const suffix = query ? `?${query}` : "";
+  return proxyJsonWrite(req, `/api/${kind}${suffix}`, "POST");
 }
