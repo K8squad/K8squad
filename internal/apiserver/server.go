@@ -240,6 +240,16 @@ type Options struct {
 	// from it. Set together with WorkItemWrites; nil (or a missing seam) ⇒ the
 	// thread work-items route keeps the documented 501.
 	DiscussionThreads DiscussionThreadReader
+	// DiscussionThreadFiling is the ADR-0038 S1 agent-filing seam on the same
+	// verb (ISI-8712, parent ISI-8708): the custodian assertion + the filing
+	// ledger (implemented by *discussion.Store). Nil ⇒ the agent lane degrades
+	// closed (the flag-off 403); the human path is unaffected.
+	DiscussionThreadFiling ThreadFilingStore
+	// DiscussionAgentFilingEnabled is the ADR-0038 D5 dark flag (chart key
+	// controlPlane.apiserver.discussion.agentFiling.enabled, default false;
+	// env KSQUAD_DISCUSSION_AGENT_FILING=1). Flag off ⇒ agent principals keep
+	// the human-only 403; humans are unaffected in both positions.
+	DiscussionAgentFilingEnabled bool
 	// WorkItemReads is the M1.5 board read surface (coord.WorkItemReadStore,
 	// ISI-4131): GET /api/projects/{projectId}/work-items (card list) and GET
 	// /api/work-items/{id} (ticket thread — comments, status history, change
@@ -1369,12 +1379,16 @@ func (s *Server) routes(opts Options) {
 				"ISI-7869: wire the discussion Store ledger join + an events.RunEventReader to enable")).Methods(http.MethodGet)
 		}
 
-		// ISI-7708 (parent ISI-7681 P1): POST
+		// ISI-7708 (parent ISI-7681 P1) + ADR-0038 S1 (ISI-8712, parent ISI-8708): POST
 		// /api/projects/{projectId}/discussion/threads/{threadId}/work-items — human-initiated
 		// ticket creation from a discussion thread (the console "Create tickets from thread"
-		// sheet, ISI-7710, posts here). Same wall as the proposal confirm/dismiss verbs:
-		// BFFAuthz + sameOrigin + bounded body + requireProjectRole(Contributor); the handler
-		// adds the human-only gate and stamps the provenance backlink labels on every minted
+		// sheet, ISI-7710, posts here), plus the flag-gated agent filing lane. Same wall as
+		// the proposal confirm/dismiss verbs for console callers: BFFAuthz + sameOrigin +
+		// bounded body + requireProjectRole(Contributor) — applied through
+		// requireThreadTicketerRole, which SPLITS the guards: Run-identity bearers follow
+		// the thread-messages verb pattern (no cookie/CSRF or project-role wall at the
+		// route; the handler's agent branch — flag + thread team scope + custodian — is
+		// their wall). The handler stamps the provenance backlink labels on every minted
 		// item (ksquad.discussion.thread=<id> / ksquad.discussion.message=<id>). Needs the
 		// thread seam AND the writer; otherwise the documented 501.
 		//
@@ -1389,9 +1403,9 @@ func (s *Server) routes(opts Options) {
 			threadWI.Use(sameOriginGuard(opts.Auth.AllowedOrigins))
 			threadWI.Use(maxBytesBody(128 << 10))
 			if opts.ProjectRoles != nil {
-				threadWI.Use(requireProjectRole(opts.ProjectRoles, auth.ProjectRoleContributor))
+				threadWI.Use(requireThreadTicketerRole(opts.ProjectRoles))
 			}
-			threadWI.HandleFunc("", threadWorkItemsHandler(opts.DiscussionThreads, opts.WorkItemWrites, opts.ProjectRefs)).Methods(http.MethodPost)
+			threadWI.HandleFunc("", threadWorkItemsHandler(opts.DiscussionThreads, opts.WorkItemWrites, opts.ProjectRefs, opts.DiscussionThreadFiling, opts.DiscussionAgentFilingEnabled)).Methods(http.MethodPost)
 		} else {
 			threadWI := s.router.Path("/api/projects/{projectId:.+}/discussion/threads/{threadId}/work-items").Subrouter()
 			threadWI.Use(authz)

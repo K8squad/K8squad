@@ -245,6 +245,18 @@ controlPlane:
       # ghcr.io/k8squad/ksquad-buildreader:<appVersion> (published by the Build Images
       # lane). Override to pin a digest or a mirror.
       image: ""
+    # Agent ticket-filing from discussion threads (ADR-0038, ISI-8708 S1 /
+    # ISI-8712). DEGRADE-BY-DEFAULT: OFF. When enabled, the apiserver renders
+    # KSQUAD_DISCUSSION_AGENT_FILING=1 and a designated custodian agent may
+    # mint backlog work-items through the thread work-items verb (flag +
+    # thread team-scope + custodian-gated in code; idempotent per triggering
+    # message via the discussion.thread_filing ledger). When disabled agents
+    # keep the human-only 403 and the human console path is unaffected in
+    # BOTH positions. Enablement is demo-first (k8squad-test / 10.0.0.219);
+    # prod wiring requires board approval plus the standard gates.
+    discussion:
+      agentFiling:
+        enabled: false
 
   console:
     replicas: 1
