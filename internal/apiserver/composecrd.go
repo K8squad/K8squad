@@ -113,6 +113,17 @@ type AdminTenancyRebinder interface {
 	RebindTeamID(ctx context.Context, principal string, from, to uuid.UUID) (bool, error)
 }
 
+// ProjectMembershipGranter upserts a (user, Project, role) grant — the write half
+// of the auth.project_membership seam (pkg/auth.MembershipStore.Grant). It closes
+// the project-create chicken-and-egg (ISI-8719/ISI-3955): a non-admin cannot
+// pre-hold membership on a Project that does not exist yet, so the create path
+// self-authorizes (team-namespace-scoped, strict-create) and this grants the
+// creator maintainer AFTER the CR lands. nil ⇒ the bootstrap is skipped and
+// project creates stay fail-closed for non-admins (the pre-3955 behavior).
+type ProjectMembershipGranter interface {
+	Grant(ctx context.Context, userID uuid.UUID, project, role, createdBy string) error
+}
+
 // ComposeService is the 8.5 write model. It applies typed CRDs into the caller's
 // Team namespace behind the membership write-tier gate, recording a provenance
 // row per apply.
@@ -129,6 +140,9 @@ type ComposeService struct {
 	// rebinder closes the first-team-create tenancy loop (ISI-3924 / ADR-0009).
 	// nil ⇒ rebind disabled (Teams still create; admins are never rebound).
 	rebinder AdminTenancyRebinder
+	// granter bootstraps the creator's maintainer membership on a freshly created
+	// Project (ISI-8719/ISI-3955). nil ⇒ the bootstrap is skipped.
+	granter ProjectMembershipGranter
 }
 
 // defaultSystemNamespace is the control-plane namespace Team CRs — and the
@@ -159,6 +173,17 @@ func NewComposeService(applier CRDApplier, roles ProjectRoleResolver, audit Comp
 // opt-in and stays nil in cluster-less dev.
 func (s *ComposeService) WithAdminRebinder(r AdminTenancyRebinder) *ComposeService {
 	s.rebinder = r
+	return s
+}
+
+// WithMembershipGranter installs the project-membership granter that bootstraps
+// the creator's maintainer role on a freshly created Project (ISI-8719/ISI-3955),
+// returning the service for chaining. Separate wiring (like WithAdminRebinder)
+// because the grant spans the auth DB — a dependency the compose write model
+// otherwise only reads through the resolver; nil in cluster-less dev leaves
+// project creates gated as before.
+func (s *ComposeService) WithMembershipGranter(g ProjectMembershipGranter) *ComposeService {
+	s.granter = g
 	return s
 }
 
@@ -827,8 +852,21 @@ func (s *ComposeService) apply(ctx context.Context, author discussion.AuthorCont
 	if plan.scope.scopeIsName {
 		plan.scope.project = plan.desired.GetName()
 	}
-	if status, msg := s.authorizeWrite(ctx, author, plan.scope); status != 0 {
-		return applyOutcome{status: status, msg: msg}
+	// Project-create bootstrap (ISI-8719/ISI-3955): a non-admin cannot pre-hold
+	// membership on a Project that does not exist yet, so the normal write-tier gate
+	// 404s every FIRST create (ErrNoMembership → "no such project") — the
+	// chicken-and-egg. For a CREATE of a scope-is-name kind we therefore skip the
+	// membership gate: the create is still authenticated (run() ensured Principal !=
+	// ""), still team-namespace-scoped below (invariant 3 — a caller with no team
+	// namespace 404s there), and a name already taken in that namespace is a
+	// strict-create 409, never a silent hijack. The creator is then granted
+	// maintainer AFTER the CR lands (step 6b). Admins keep their short-circuit;
+	// EDITS (PUT) keep the full membership gate unchanged.
+	bootstrapCreate := create && plan.scope.scopeIsName && s.granter != nil && !author.IsAdmin
+	if !bootstrapCreate {
+		if status, msg := s.authorizeWrite(ctx, author, plan.scope); status != 0 {
+			return applyOutcome{status: status, msg: msg}
+		}
 	}
 	// 3. Namespace resolution. A Team IS the tenancy root (ADR-011): the Team CR
 	// itself lives in the control-plane namespace and its reconciler provisions the
@@ -929,6 +967,29 @@ func (s *ComposeService) apply(ctx context.Context, author discussion.AuthorCont
 	warning := ""
 	if create && plan.kind == "Team" && author.IsAdmin && s.rebinder != nil {
 		warning = s.rebindAdminTenancy(ctx, author, plan.desired.GetUID())
+	}
+
+	// 6b. Project-create membership bootstrap (ISI-8719/ISI-3955). Now that the
+	// Project exists, grant its creator maintainer so they — and the write-tier gate
+	// on every follow-on Agent/Role/Skill write INTO this project — recognize them
+	// as the owner (the product story: the team member who authors the project owns
+	// it, and it closes the chicken-and-egg opened in step 2). Keyed on the resolved
+	// auth.user id (session identities carry it; "" for dev/agent paths, where we
+	// skip rather than guess a user). Best-effort AFTER the CR lands on a detached
+	// context: a failure is surfaced as a non-fatal warning, never a rolled-back
+	// Project. Idempotent (Grant upserts), so a retry of an existing create is safe.
+	if create && plan.scope.scopeIsName && s.granter != nil && author.UserID != "" {
+		if uid, perr := uuid.Parse(author.UserID); perr == nil && uid != uuid.Nil {
+			gctx, gcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			if gerr := s.granter.Grant(gctx, uid, name, auth.ProjectRoleMaintainer, author.Principal); gerr != nil {
+				slog.ErrorContext(ctx, "project-create membership bootstrap failed; creator was not granted maintainer",
+					"principal", author.Principal, "project", name, "error", gerr)
+				if warning == "" {
+					warning = "project created, but granting you maintainer access failed — an admin may need to grant it before you can add agents"
+				}
+			}
+			gcancel()
+		}
 	}
 
 	return applyOutcome{result: composeResult{

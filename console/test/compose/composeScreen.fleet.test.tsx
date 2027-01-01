@@ -201,24 +201,10 @@ describe("Compose left-pane fleet wiring (ISI-3964)", () => {
   });
 });
 
-describe("Compose no-own-team gate (ISI-3964)", () => {
-  it("a fleet admin (fleet:true, no home team) is gated on kind=agents", async () => {
-    current = new URLSearchParams("kind=agents");
-    stubRoutes({
-      "/api/squad/teams": { status: 200, body: adminTeams },
-      "/api/squad/agents": { status: 200, body: { agents: [] } },
-    });
-    render(<ComposeScreen />);
-    await waitFor(() =>
-      expect(screen.getByTestId("compose-no-team-gate")).toBeInTheDocument(),
-    );
-    // The guided ModelSelector (the Agent form body) must NOT render while gated.
-    expect(
-      screen.queryByRole("button", { name: /bring your own endpoint/i }),
-    ).toBeNull();
-  });
+const tenantNoTeam = { fleet: false, teams: [] as unknown[] };
 
-  it("clicking 'Create a Team' from the gate switches to the un-gated Teams form", async () => {
+describe("Compose admin team-picker + no-own-team gate (ISI-8719/ISI-3955)", () => {
+  it("a fleet admin (fleet:true, no home team) gets the TEAM PICKER, not the dead-end, on kind=agents", async () => {
     current = new URLSearchParams("kind=agents");
     stubRoutes({
       "/api/squad/teams": { status: 200, body: adminTeams },
@@ -227,16 +213,83 @@ describe("Compose no-own-team gate (ISI-3964)", () => {
     render(<ComposeScreen />);
     await waitFor(() =>
       expect(
-        screen.getByTestId("compose-gate-create-team"),
+        screen.getByTestId("compose-admin-team-picker"),
       ).toBeInTheDocument(),
     );
-    fireEvent.click(screen.getByTestId("compose-gate-create-team"));
-    // Teams kind is never gated — the gate is gone and the Teams tab is active.
+    // The old tenant dead-end never renders for an admin now.
     expect(screen.queryByTestId("compose-no-team-gate")).toBeNull();
-    const active = screen
-      .getAllByRole("tab")
-      .find((t) => t.getAttribute("aria-selected") === "true");
-    expect(active).toHaveTextContent("Team");
+    // The target squad is an option; the Agent form body is NOT rendered yet.
+    expect(
+      screen.getByRole("option", { name: "bmad-squad" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /bring your own endpoint/i }),
+    ).toBeNull();
+  });
+
+  it("picking a target team reveals the form and threads ?team= onto the create (act-as-team, ISI-3955)", async () => {
+    current = new URLSearchParams("kind=projects");
+    const spy = stubRoutes({
+      "/api/squad/teams": { status: 200, body: adminTeams },
+      "/api/squad/projects": { status: 200, body: { projects: [] } },
+      "/api/onboarding/progress": { status: 501 },
+      "/api/compose/projects?team=u-bmad": {
+        status: 201,
+        body: {
+          kind: "Project",
+          name: "widget",
+          namespace: "bmad-demo",
+          revision: 1,
+          operation: "created",
+        },
+      },
+    });
+    render(<ComposeScreen />);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("compose-admin-team-select"),
+      ).toBeInTheDocument(),
+    );
+    fireEvent.change(screen.getByTestId("compose-admin-team-select"), {
+      target: { value: "u-bmad" },
+    });
+    // The picker is replaced by the form; the acting-as banner names the squad.
+    await waitFor(() =>
+      expect(screen.getByTestId("compose-acting-as-team")).toHaveTextContent(
+        "bmad-squad",
+      ),
+    );
+    // Fill the minimal valid Project form and submit.
+    fireEvent.change(screen.getByPlaceholderText("my-resource"), {
+      target: { value: "widget" },
+    });
+    fireEvent.change(
+      screen.getByPlaceholderText("https://github.com/org/repo"),
+      { target: { value: "https://github.com/acme/widget" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Create Project/i }));
+    // The write carried the admin's target squad as ?team=.
+    await waitFor(() =>
+      expect(
+        spy.mock.calls.some(
+          (c) => String(c[0]) === "/api/compose/projects?team=u-bmad",
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("a NON-admin with no own team still sees the 'create your team first' dead-end", async () => {
+    current = new URLSearchParams("kind=agents");
+    stubRoutes({
+      "/api/squad/teams": { status: 200, body: tenantNoTeam },
+      "/api/squad/agents": { status: 200, body: { agents: [] } },
+    });
+    render(<ComposeScreen />);
+    await waitFor(() =>
+      expect(screen.getByTestId("compose-no-team-gate")).toBeInTheDocument(),
+    );
+    // A tenant gets no act-as-team picker (they can only author into their own team).
+    expect(screen.queryByTestId("compose-admin-team-picker")).toBeNull();
   });
 
   it("a tenant WITH an own team sees the Agent form, not the gate", async () => {

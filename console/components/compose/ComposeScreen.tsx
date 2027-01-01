@@ -325,10 +325,19 @@ function useOrgList(
 // Phase 3 / ISI-3955.) A tenant WITH a Team (fleet:false + ≥1 row) is the only "has own team" case;
 // an admin response carries fleet:true (no home tenancy). Fails OPEN (unknown ⇒ show the form) so a
 // transient error or an un-wired dev deployment never blocks composing.
+type AdminTeamOption = { uid: string; name: string };
+
 type CallerScope =
   | { kind: "loading" }
   | { kind: "unknown" }
-  | { kind: "resolved"; hasOwnTeam: boolean; fleet: boolean };
+  | {
+      kind: "resolved";
+      hasOwnTeam: boolean;
+      fleet: boolean;
+      // For a fleet admin, the squads they may author into (act-as-team target
+      // picker, ISI-8719/ISI-3955). Empty/ignored for a tenant.
+      teams: AdminTeamOption[];
+    };
 
 function useCallerScope(): CallerScope {
   const [scope, setScope] = useState<CallerScope>({ kind: "loading" });
@@ -343,16 +352,21 @@ function useCallerScope(): CallerScope {
           return;
         }
         const data = (await res.json()) as {
-          teams?: Array<unknown> | null;
+          teams?: Array<{ uid?: string; name?: string }> | null;
           fleet?: boolean;
         };
         const fleet = data.fleet ?? false;
-        const count = (data.teams ?? []).length;
+        const rows = data.teams ?? [];
         if (!cancelled) {
           setScope({
             kind: "resolved",
             fleet,
-            hasOwnTeam: !fleet && count >= 1,
+            hasOwnTeam: !fleet && rows.length >= 1,
+            teams: rows
+              .filter((t): t is AdminTeamOption =>
+                Boolean(t && t.uid && t.name),
+              )
+              .map((t) => ({ uid: t.uid, name: t.name })),
           });
         }
       } catch {
@@ -702,18 +716,35 @@ export function ComposeScreen() {
   );
   const callerScope = useCallerScope();
 
-  // Gate every team-scoped kind (agents/projects/roles/skills) behind a resolvable OWN team: a
-  // global admin (no home tenancy, ISI-3921) or a dangling-team tenant would otherwise submit a form
-  // the apiserver 404s. Teams themselves are the escape hatch — never gated. Fails open (loading /
-  // unknown ⇒ form) so a transient error never blocks composing (ISI-3964).
+  // Admin act-as-team target (ISI-8719/ISI-3955): a fleet admin has no home team,
+  // so instead of the old "create your team first" dead-end they pick a target
+  // squad here; its UID rides the compose write as ?team= (the server resolves the
+  // namespace and authorizeWrite already allows admins — act-as-team). Empty ⇒ not
+  // yet picked (show the selector). A tenant never sees this (they compose into
+  // their own team). For an EDIT the cross-squad target is the deep-link ?team= seed.
+  const [adminTargetTeam, setAdminTargetTeam] = useState("");
+  const adminTeamScope = (mode === "edit" ? seedTeam : adminTargetTeam).trim();
+  const isFleetAdmin =
+    callerScope.kind === "resolved" && callerScope.fleet === true;
+
+  // A fleet admin picks a target squad before composing (ISI-8719/ISI-3955),
+  // replacing the tenant dead-end. Not shown once a target is chosen, nor for an
+  // edit that already carries a ?team= seed, nor for Team creation (never team-scoped).
+  const adminNeedsTeamPick =
+    kind !== "teams" &&
+    isFleetAdmin &&
+    adminTeamScope === "" &&
+    !(mode === "edit" && seedTeam !== "");
+
+  // The "create your team first" dead-end now applies ONLY to a NON-admin with no
+  // own team — they truly have nowhere to author until they create one. A global
+  // admin gets the target picker above instead (ISI-3964 superseded by ISI-8719).
+  // Fails open (loading / unknown ⇒ form) so a transient error never blocks composing.
   const composeGated =
     kind !== "teams" &&
     callerScope.kind === "resolved" &&
+    !callerScope.fleet &&
     !callerScope.hasOwnTeam &&
-    // ADR-0016: a fleet admin browsing a SPECIFIC squad's object to edit (?team=
-    // present, mode=edit) is NOT gated — they get a hydrated, viewable form. SAVE
-    // stays blocked until admin act-as-team writes land (ISI-3955), surfaced by the
-    // existing verbatim error banner rather than pre-empted by the gate.
     !(mode === "edit" && seedTeam !== "");
 
   function selectKind(next: ComposeKind) {
@@ -755,10 +786,16 @@ export function ComposeScreen() {
   async function apply() {
     setSubmit({ kind: "saving" });
     const name = cf.form.name.trim();
+    // Act-as-team (ISI-8719/ISI-3955): thread the fleet admin's target squad
+    // (create) or the deep-link cross-squad seed (edit) onto the write. The server
+    // honors ?team= for admins only; a tenant's is ignored (their own team).
+    const teamQS = adminTeamScope
+      ? `?team=${encodeURIComponent(adminTeamScope)}`
+      : "";
     const url =
       mode === "edit"
-        ? `/api/compose/${kind}/${encodeURIComponent(name)}`
-        : `/api/compose/${kind}`;
+        ? `/api/compose/${kind}/${encodeURIComponent(name)}${teamQS}`
+        : `/api/compose/${kind}${teamQS}`;
     const res = await fetch(url, {
       method: mode === "edit" ? "PUT" : "POST",
       headers: { "content-type": "application/json" },
@@ -929,6 +966,47 @@ export function ComposeScreen() {
                 Create a Team
               </button>
             </div>
+          ) : adminNeedsTeamPick ? (
+            <div
+              className="card compose__gate"
+              data-testid="compose-admin-team-picker"
+            >
+              <h2>Choose a team to author into</h2>
+              <p className="muted">
+                You’re signed in as a fleet admin. Pick the squad this{" "}
+                {KIND_LABEL[kind]} should belong to, or create a new team.
+              </p>
+              {callerScope.kind === "resolved" &&
+              callerScope.teams.length > 0 ? (
+                <label className="compose__field">
+                  <span>Target team</span>
+                  <select
+                    data-testid="compose-admin-team-select"
+                    defaultValue=""
+                    onChange={(e) => setAdminTargetTeam(e.target.value)}
+                  >
+                    <option value="" disabled>
+                      Select a team…
+                    </option>
+                    {callerScope.teams.map((t) => (
+                      <option key={t.uid} value={t.uid}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <p className="muted">No teams exist yet — create one first.</p>
+              )}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => selectKind("teams")}
+                data-testid="compose-admin-create-team"
+              >
+                Create a Team
+              </button>
+            </div>
           ) : (
             <form
               className="card compose__form"
@@ -942,6 +1020,29 @@ export function ComposeScreen() {
                   void apply();
               }}
             >
+              {isFleetAdmin && mode === "create" && adminTargetTeam !== "" && (
+                <div
+                  className="compose__acting-as muted"
+                  data-testid="compose-acting-as-team"
+                >
+                  Authoring into{" "}
+                  <strong>
+                    {callerScope.kind === "resolved"
+                      ? (callerScope.teams.find(
+                          (t) => t.uid === adminTargetTeam,
+                        )?.name ?? adminTargetTeam)
+                      : adminTargetTeam}
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn btn--link"
+                    onClick={() => setAdminTargetTeam("")}
+                    data-testid="compose-change-team"
+                  >
+                    Change team
+                  </button>
+                </div>
+              )}
               {mode === "edit" && hydration.kind === "loading" && (
                 <p
                   className="compose__hydrating muted"
